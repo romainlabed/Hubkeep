@@ -1,0 +1,76 @@
+import { listen } from "@tauri-apps/api/event";
+import { useEffect, useState } from "react";
+import { CaptureModal } from "./components/Capture";
+import { Sidebar, TitleBar, type Page } from "./components/Shell";
+import { UpdateBanner } from "./components/UpdateBanner";
+import { api, type Settings } from "./lib/api";
+import { useLive } from "./lib/hooks";
+import { LangContext } from "./lib/i18n";
+import { Dashboard } from "./pages/Dashboard";
+import { AssistantPage, InboxPage, RecapsPage } from "./pages/Misc";
+import { ProjectDetail } from "./pages/ProjectDetail";
+import { Projects } from "./pages/Projects";
+import { SettingsPage } from "./pages/Settings";
+
+function useSystemDark() {
+  const mq = window.matchMedia("(prefers-color-scheme: dark)");
+  const [dark, setDark] = useState(mq.matches);
+  useEffect(() => {
+    const f = (e: MediaQueryListEvent) => setDark(e.matches);
+    mq.addEventListener("change", f);
+    return () => mq.removeEventListener("change", f);
+  }, [mq]);
+  return dark;
+}
+
+export default function App() {
+  const [settings, setSettings] = useState<Settings | null>(null);
+  const [page, setPage] = useState<Page>({ name: "dashboard" });
+  const [capture, setCapture] = useState(false);
+  const systemDark = useSystemDark();
+  const dash = useLive(api.dashboard);
+
+  useEffect(() => {
+    api.getSettings().then(setSettings);
+    const un = listen("hub://capture", () => setCapture(true));
+    return () => {
+      un.then((f) => f());
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!settings) return;
+    const root = document.documentElement;
+    root.dataset.theme = settings.theme === "system" ? (systemDark ? "dark" : "light") : settings.theme;
+    root.dataset.density = settings.density;
+    root.style.setProperty("--accent", settings.accent);
+    root.style.fontSize = `${settings.font_size}px`;
+    root.lang = settings.language;
+  }, [settings, systemDark]);
+
+  if (!settings) return null;
+  // capture goes to the project the most recent agent works on
+  const defaultProject = dash.data?.sessions[0]?.project_id ?? null;
+
+  return (
+    <LangContext.Provider value={settings.language}>
+      <div className="app">
+        <TitleBar />
+        <div className="body">
+          <Sidebar page={page} go={setPage} inboxCount={dash.data?.stats.inbox ?? 0} onCapture={() => setCapture(true)} />
+          <main className="main">
+            <UpdateBanner enabled={settings.auto_update} />
+            {page.name === "dashboard" && <Dashboard go={setPage} />}
+            {page.name === "projects" && <Projects go={setPage} dormantDays={settings.dormant_days} />}
+            {page.name === "project" && page.projectId && <ProjectDetail id={page.projectId} tab={page.tab} go={setPage} dormantDays={settings.dormant_days} />}
+            {page.name === "inbox" && <InboxPage />}
+            {page.name === "assistant" && <AssistantPage />}
+            {page.name === "recaps" && <RecapsPage />}
+            {page.name === "settings" && <SettingsPage settings={settings} onChange={setSettings} tab={page.tab} />}
+          </main>
+        </div>
+        {capture && <CaptureModal onClose={() => setCapture(false)} defaultProject={defaultProject} />}
+      </div>
+    </LangContext.Provider>
+  );
+}

@@ -1,0 +1,105 @@
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+
+/// Every user-tunable knob. `#[serde(default)]` lets old settings files load after new fields are added.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    // Appearance
+    pub theme: String, // system | light | dark
+    pub accent: String,
+    pub language: String, // fr | en
+    pub density: String,  // comfortable | compact
+    pub font_size: u32,
+    // General
+    pub close_to_tray: bool,
+    pub autostart: bool,
+    pub start_minimized: bool,
+    pub capture_shortcut: String,
+    // Server / integration
+    pub port: u16,
+    pub wsl_distro: String, // empty = default distro
+    pub roots: Vec<String>, // WSL-side project roots
+    pub group_folders: Vec<String>,
+    pub ignored_folders: Vec<String>,
+    pub session_context: bool, // inject the Hubkeep hint into new sessions
+    // Agents & terminal
+    pub shell: String,
+    pub resume_command: String,
+    pub launch_command: String,
+    pub stale_minutes: u32,
+    // Assistant
+    pub model: String,
+    pub summary_model: String,
+    pub effort: String,
+    pub auto_summarize: bool,
+    pub daily_token_cap: u64, // 0 = unlimited
+    pub assistant_instructions: String,
+    // Notifications
+    pub notify_waiting: bool,
+    pub notify_done: bool,
+    pub notify_conflict: bool,
+    // Recaps & health
+    pub recap: String, // off | daily | weekly
+    pub recap_hour: u32,
+    pub health_interval_min: u32,
+    pub dormant_days: u32,
+    // Updates
+    pub auto_update: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            theme: "system".into(),
+            accent: "#7c5cff".into(),
+            language: "fr".into(),
+            density: "comfortable".into(),
+            font_size: 14,
+            close_to_tray: true,
+            autostart: false,
+            start_minimized: false,
+            capture_shortcut: "CommandOrControl+Shift+H".into(),
+            port: 47821,
+            wsl_distro: String::new(),
+            roots: vec![],
+            group_folders: vec!["Epitech".into()],
+            ignored_folders: vec!["_hub".into(), "Archives".into(), "node_modules".into()],
+            session_context: true,
+            shell: "zsh".into(),
+            resume_command: r#"wt.exe -w 0 nt --title "{title}" wsl.exe -d {distro} --cd "{cwd}" -- {shell} -lic "claude --resume {session}""#.into(),
+            launch_command: r#"wt.exe -w 0 nt --title "{title}" wsl.exe -d {distro} --cd "{cwd}" -- {shell} -lic "claude \"$(cat '{prompt_file}')\"""#.into(),
+            stale_minutes: 30,
+            model: "claude-opus-5-5".into(),
+            summary_model: "claude-opus-5-5".into(),
+            effort: "medium".into(),
+            auto_summarize: true,
+            daily_token_cap: 2_000_000,
+            assistant_instructions: String::new(),
+            notify_waiting: true,
+            notify_done: true,
+            notify_conflict: true,
+            recap: "daily".into(),
+            recap_hour: 18,
+            health_interval_min: 30,
+            dormant_days: 14,
+            auto_update: true,
+        }
+    }
+}
+
+impl Settings {
+    pub fn load(path: &Path) -> Self {
+        std::fs::read_to_string(path)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self, path: &Path) -> anyhow::Result<()> {
+        let tmp = path.with_extension("json.tmp");
+        std::fs::write(&tmp, serde_json::to_string_pretty(self)?)?;
+        std::fs::rename(tmp, path)?; // atomic replace, never a half-written settings file
+        Ok(())
+    }
+}

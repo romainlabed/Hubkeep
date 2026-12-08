@@ -1,0 +1,44 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Hubkeep",
+  "version": "0.1.0",
+  "identifier": "fr.romainlabed.hubkeep",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1440",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Hubkeep",
+        "width": 1360,
+        "height": 880,
+        "minWidth": 1000,
+        "minHeight": 640,
+        "decorations": false,
+        "visible": false,
+        "center": true
+      }
+    ],
+    "security": { "csp": null }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis", "msi"],
+    "createUpdaterArtifacts": true,
+    "publisher": "Hubkeep",
+    "shortDescription": "Hub for your Claude Code agents and projects",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico"],
+    "windows": { "nsis": { "installMode": "currentUser" } }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDk5QkU1RjM0M0YwRDczNjAKUldSZ2N3MC9ORisrbWJpa3ovRzJvVjFKVzJBbTlhT2lMdk5udEFmSHNEbUhpUzlBQ25aOC9hV1IK",
+      "endpoints": ["https://github.com/romainlabed/Hubkeep/releases/latest/download/latest.json"],
+      "windows": { "installMode": "passive" }
+    }
+  }
+}
