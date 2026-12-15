@@ -26,9 +26,10 @@ You run several Claude Code agents across a handful of projects. One waits for a
 
 - 🟢 **Live dashboard**: every session with its project, branch, current task and state (working, waiting for you, idle).
 - 📁 **Projects**: a card per repository with its README, health (last commit, uncommitted changes, open PRs), full session history and one-click **resume** of any past session.
-- 🗂️ **A GitHub-style backlog**: tickets with labels, priorities, due dates, plans, screenshots and comments, as a list or a board.
+- 🗂️ **A GitHub-style backlog**: tickets with labels, priorities, due dates, plans, screenshots and comments, on a board (inbox, to do, in progress, in review, done) or as a list.
 - 🤖 **Agents in the loop**: through MCP, agents report their task, claim tickets, comment and send you a message when they need you.
-- ✨ **Built-in assistant** (Claude API): turns rough notes and screenshots into tickets and plans, writes session summaries and daily recaps.
+- ⚡ **Quick capture** from anywhere: a global shortcut, an optional screenshot first and key combos after (e.g. start voice typing). Unsaved captures are kept until you cancel them.
+- ✨ **Built-in assistant** (Claude, or any OpenAI-compatible API: OpenAI, Gemini, Mistral, OpenRouter, Ollama): triages each capture into a ticket an agent can pick up, writes plans, session summaries and daily recaps.
 - 🔔 **Notifications**: a bell panel plus Windows notifications when an agent finishes, waits or risks a conflict.
 
 Everything stays on your machine: a local SQLite database and a local server on `127.0.0.1`.
@@ -142,7 +143,7 @@ Agents usually run in WSL. With WSL `networkingMode=mirrored` (in `%UserProfile%
    claude mcp add --scope user --transport http hubkeep http://127.0.0.1:<port>/mcp
    ```
    Then pick which tools your agents may use.
-4. **Assistant** (optional): add a Claude API key in **Settings → Assistant**. It is stored in Windows Credential Manager, and a daily token cap is available.
+4. **Assistant** (optional): add one or more named API keys in **Settings → Assistant** (Anthropic or any OpenAI-compatible provider) and pick the active one. Keys are stored in Windows Credential Manager, and a daily token cap is available.
 
 Prefer to wire things by hand? See [docs/hooks.md](docs/hooks.md).
 
@@ -171,6 +172,7 @@ Each tool has its own switch in **Settings → MCP server**, with *Allow all* an
 | `add_comment` | write | Comment on a ticket (markdown) |
 | `notify_user` | write | Send you a message: bell panel and Windows notification |
 | `update_project` · `register_project` | write | Edit or register a project |
+| `set_project_logo` | write | Give a project its logo (an image from its repository) or its color |
 | `delete_item` | write | Delete a ticket permanently. **Off by default** |
 
 ## Settings
@@ -180,8 +182,8 @@ Everything is configurable and saves on its own: theme, accent color, language (
 ## Your data
 
 - Database, attachments and settings live in `%APPDATA%\fr.romainlabed.hubkeep` (SQLite).
-- The Claude API key is stored in Windows Credential Manager, never in a file.
-- Only two things go online: calls to the Claude API (only if you add a key) and the update check against GitHub Releases.
+- API keys are stored in Windows Credential Manager, never in a file.
+- Only two things go online: calls to the assistant's API (only if you add a key, to the provider you chose) and the update check against GitHub Releases.
 
 ## Development
 

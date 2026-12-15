@@ -27,6 +27,8 @@ Le projet est côté Windows (`E:\ProjectDev\Hubkeep`). Depuis WSL, tout se lanc
 
 - zsh ne découpe pas une variable non quotée : `J='-H Content-Type:...'; curl $J` envoie un seul argument et le serveur répond 415. Écrire les en-têtes en clair (fonction `p` ci-dessus).
 - Hooks : l'app les installe seule au démarrage (réglage `hooks_enabled`, vrai par défaut) et les retire quand on décoche. `integration::sync_hooks` ne fait **rien** quand `HUBKEEP_DATA_DIR` est défini : une instance de test ne touche jamais le vrai `~/.claude/settings.json`. Ne pas lancer une instance de test sans `HUBKEEP_DATA_DIR`. La fusion est couverte par `integration::tests`.
+- Port de l'instance de test : 47899 et 47913 sont **aussi** dans la plage bloquée (erreur 10048, cf. plus bas). Prendre **51234** (vérifié libre le 2026-12-15) ou tester le port avec `TcpListener` avant.
+- Le Gestionnaire d'identifiants Windows est **partagé** entre l'app installée et l'instance de test (`HUBKEEP_DATA_DIR` ne l'isole pas) : tout code qui touche au keyring au démarrage agit sur les vraies clés de l'utilisateur. Ne jamais supprimer une entrée keyring existante dans une migration (copier, pas déplacer). Une instance de test qui a une clé active appelle la vraie API avec la clé de l'utilisateur : le tri auto des captures (`auto_triage`) consomme alors des tokens.
 - MCP : jamais enregistré par l'app. `/mcp` répond 404 tant que `mcp_enabled` est faux (case « Activer le serveur MCP » dans Intégration). Pour tester `/mcp` sur l'instance de test, mettre `"mcp_enabled":true` dans son `settings.json`.
 - Tester la reprise ou le lancement d'agent : remplacer d'abord dans les paramètres de l'instance de test `resume_command` / `launch_command` par un `echo ... > /tmp/hk-...-test`, sinon un vrai `claude` s'ouvre dans Windows Terminal.
 - `failed to build app` sans détail : l'exe de debug est encore ouvert. Ne fermer que l'instance de debug : `Get-Process hubkeep | ? { $_.Path -like 'E:\ProjectDev\*' } | Stop-Process -Force`.
@@ -44,8 +46,10 @@ Si `/health` ne répond pas alors que la fenêtre est ouverte, lire l'erreur sto
 
 1. Instance de test fermée, écrire dans `%TEMP%\hubkeep-test\settings.json` : `port` libre (40822 a marché), `mcp_enabled: true`. Sans la clé `mcp_disabled_tools`, la valeur par défaut s'applique (`delete_item` désactivé).
 2. Pour tester `claim_item`/`list_sessions`, insérer deux sessions factices dans `%TEMP%\hubkeep-test\hubkeep.db` (sqlite3 Python, `state` `working` et `idle`) et écrire `%TEMP%\hk-ids.json` = `{"pid": <projet>, "item": <ticket todo>}`.
-3. Lancer l'instance (variables de `dev-shots.ps1`), puis `node scripts/mcp-tools-smoke.mjs` (copié dans `%TEMP%` et lancé depuis PowerShell). Attendu : 19 tools listés, second claim refusé (« already claimed by live session »), statut de projet invalide refusé, `delete_item` refusé (« disabled in Hubkeep settings »).
+3. Lancer l'instance (variables de `dev-shots.ps1`), puis `node scripts/mcp-tools-smoke.mjs` (copié dans `%TEMP%` et lancé depuis PowerShell). Attendu : 20 tools listés (21 définis, `delete_item` coupé par défaut), second claim refusé (« already claimed by live session »), statut de projet invalide refusé, `delete_item` refusé (« disabled in Hubkeep settings »).
 4. Ensuite remettre le port, supprimer les sessions factices et `UPDATE items SET claimed_by = NULL`.
 
-Chaque nouveau tool : l'ajouter à `tools::definitions()` et `tools::call`, à `MCP_TOOL_INFO` dans `Settings.tsx` (groupe + phrase fr/en), à `EVENT_META` (`src/lib/events.tsx`) s'il écrit un événement, et à ce test.
+Chaque nouveau tool : l'ajouter à `tools::definitions()` et `tools::call`, à `MCP_TOOL_INFO` dans `Settings.tsx` (groupe + phrase fr/en), à `EVENT_META` (`src/lib/events.tsx`) s'il écrit un événement, au tableau « MCP tools » du `README.md`, et à ce test.
+
+Un ticket sans projet (boîte de réception globale) a `project_id` NULL : le lire en `Option<Option<i64>>` (existe ? / projet ?), sinon il passe pour inexistant (« unknown item »).
 
