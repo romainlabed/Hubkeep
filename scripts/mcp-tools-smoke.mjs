@@ -1,0 +1,20 @@
+// Smoke test of every MCP tool against a test instance listening on port 40822 (see the build-test skill). Reads %TEMP%/hk-ids.json = {pid, item}.
+import { readFileSync } from "node:fs";
+const { pid, item } = JSON.parse(readFileSync(process.env.TEMP + "/hk-ids.json"));
+let n = 0;
+const call = async (method, params) => (await (await fetch("http://127.0.0.1:40822/mcp", { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: ++n, method, params }) })).json()).result;
+const tool = async (name, args) => { const r = await call("tools/call", { name, arguments: args }); return (r.isError ? "ERR " : "") + r.content.map((c) => c.text).join(" ").slice(0, 160).replace(/\s+/g, " "); };
+const list = await call("tools/list");
+console.log("tools:", list.tools.length, list.tools.map((t) => t.name).join(","));
+console.log("list_sessions:", await tool("list_sessions", {}));
+console.log("claim a:", await tool("claim_item", { item_id: item, session_id: "test-a" }));
+console.log("claim b:", await tool("claim_item", { item_id: item, session_id: "test-b" }));
+console.log("sessions claimed:", (await tool("list_sessions", { state: "working" })));
+console.log("comment:", await tool("add_comment", { item_id: item, body: "J'ai trouvé la cause : **le cache** n'est pas vidé.\n\n- [x] repro\n- [ ] fix", author: "test-a" }));
+console.log("get_item comments:", (await tool("get_item", { id: item })).includes("comments"));
+console.log("notify:", await tool("notify_user", { message: "Fix prêt, j'ai besoin de ta validation pour merger.", session_id: "test-a" }));
+console.log("update_project:", await tool("update_project", { project: pid, description: "Description mise à jour par un agent" }));
+console.log("update_project bad:", await tool("update_project", { project: pid, status: "zzz" }));
+console.log("health:", await tool("get_project_health", { project: pid }));
+console.log("recaps:", await tool("list_recaps", {}));
+console.log("delete (default off):", await tool("delete_item", { id: item }));
