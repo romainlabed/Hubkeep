@@ -26,7 +26,26 @@ Le projet est côté Windows (`E:\ProjectDev\Hubkeep`). Depuis WSL, tout se lanc
 ## Pièges
 
 - zsh ne découpe pas une variable non quotée : `J='-H Content-Type:...'; curl $J` envoie un seul argument et le serveur répond 415. Écrire les en-têtes en clair (fonction `p` ci-dessus).
-- Ne jamais tester « Installer les hooks » / « Enregistrer le MCP » depuis l'instance de test : ça modifie le vrai `~/.claude/settings.json` et la config MCP de l'utilisateur. La fusion est couverte par `integration::tests`.
+- Hooks : l'app les installe seule au démarrage (réglage `hooks_enabled`, vrai par défaut) et les retire quand on décoche. `integration::sync_hooks` ne fait **rien** quand `HUBKEEP_DATA_DIR` est défini : une instance de test ne touche jamais le vrai `~/.claude/settings.json`. Ne pas lancer une instance de test sans `HUBKEEP_DATA_DIR`. La fusion est couverte par `integration::tests`.
+- MCP : jamais enregistré par l'app. `/mcp` répond 404 tant que `mcp_enabled` est faux (case « Activer le serveur MCP » dans Intégration). Pour tester `/mcp` sur l'instance de test, mettre `"mcp_enabled":true` dans son `settings.json`.
 - Tester la reprise ou le lancement d'agent : remplacer d'abord dans les paramètres de l'instance de test `resume_command` / `launch_command` par un `echo ... > /tmp/hk-...-test`, sinon un vrai `claude` s'ouvre dans Windows Terminal.
 - `failed to build app` sans détail : l'exe de debug est encore ouvert. Ne fermer que l'instance de debug : `Get-Process hubkeep | ? { $_.Path -like 'E:\ProjectDev\*' } | Stop-Process -Force`.
 - React : un `useEffect(() => expr, ...)` qui renvoie une valeur fait planter le démontage (« l is not a function »). Toujours un bloc `{ ... }`.
+
+## Lancer l'app pour l'utilisateur (« lance l'appli en local »)
+
+Rebuild de debug (étape 3), puis lancement avec le vrai profil (données dans `%APPDATA%\fr.romainlabed.hubkeep`, port lu dans son `settings.json`) :
+`powershell.exe -NoProfile -Command "Start-Process 'E:\ProjectDev\Hubkeep\src-tauri\target\debug\hubkeep.exe'"`.
+Vérifier ensuite `curl -s http://127.0.0.1:<port>/health` (répond `hubkeep`). Le port est dans `%APPDATA%\fr.romainlabed.hubkeep\settings.json` (passé de 47821 à **40821** le 2026-12-09, voir ci-dessous). Le build de debug met ~10 s à ouvrir son serveur : attendre avec `powershell.exe -NoProfile -Command "Start-Sleep 6"` (le `sleep` en premier plan est bloqué dans Claude Code) avant de conclure qu'il ne répond pas.
+
+Si `/health` ne répond pas alors que la fenêtre est ouverte, lire l'erreur stockée par l'app : relancer avec `$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--remote-debugging-port=9224'` puis évaluer via CDP (comme `scripts/shots.mjs`) `window.__TAURI_INTERNALS__.invoke('integration_status')` → champ `server_error`. Avec le WSL en `networkingMode=mirrored`, Windows bloque une plage de ports invisible dans `netstat`/`Get-NetTCPConnection`/`excludedportrange` (observé : ~45000–48715, dont 47821 → `os error 10048`). Tester un port avec `[System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback,<port>).Start()` en PowerShell, en choisir un libre, l'écrire dans `settings.json` app fermée, puis relancer. Le hook installé dans `~/.claude/settings.json` contient le port : le réinstaller depuis l'app après un changement. Si une version installée tourne déjà, l'instance unique ramène sa fenêtre au lieu de lancer le debug : la fermer depuis la zone de notification (Quit) d'abord. L'utilisateur ferme lui-même l'app (la croix la range dans la zone de notification).
+
+## Tester les tools MCP de bout en bout
+
+1. Instance de test fermée, écrire dans `%TEMP%\hubkeep-test\settings.json` : `port` libre (40822 a marché), `mcp_enabled: true`. Sans la clé `mcp_disabled_tools`, la valeur par défaut s'applique (`delete_item` désactivé).
+2. Pour tester `claim_item`/`list_sessions`, insérer deux sessions factices dans `%TEMP%\hubkeep-test\hubkeep.db` (sqlite3 Python, `state` `working` et `idle`) et écrire `%TEMP%\hk-ids.json` = `{"pid": <projet>, "item": <ticket todo>}`.
+3. Lancer l'instance (variables de `dev-shots.ps1`), puis `node scripts/mcp-tools-smoke.mjs` (copié dans `%TEMP%` et lancé depuis PowerShell). Attendu : 19 tools listés, second claim refusé (« already claimed by live session »), statut de projet invalide refusé, `delete_item` refusé (« disabled in Hubkeep settings »).
+4. Ensuite remettre le port, supprimer les sessions factices et `UPDATE items SET claimed_by = NULL`.
+
+Chaque nouveau tool : l'ajouter à `tools::definitions()` et `tools::call`, à `MCP_TOOL_INFO` dans `Settings.tsx` (groupe + phrase fr/en), à `EVENT_META` (`src/lib/events.tsx`) s'il écrit un événement, et à ce test.
+
