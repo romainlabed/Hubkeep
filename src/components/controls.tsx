@@ -40,12 +40,14 @@ export function Popover({ anchor, onClose, children, width }: { anchor: HTMLElem
 }
 
 /** Dropdown replacing the native <select>: same keyboard model (arrows, Home/End, Enter, Escape, type to jump). */
-export function Select<T extends string | number | null>({ value, options, onChange, label, className }: {
+export function Select<T extends string | number | null>({ value, options, onChange, label, className, trigger }: {
   value: T;
   options: Option<T>[];
   onChange: (v: T) => void;
   label?: string;
   className?: string;
+  /** shown in the button instead of the current value and chevron */
+  trigger?: ReactNode;
 }) {
   const btn = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -108,8 +110,12 @@ export function Select<T extends string | number | null>({ value, options, onCha
           }
         }}
       >
-        <span className="select-value">{current >= 0 ? options[current].label : "—"}</span>
-        <ChevronDown size={15} className="select-chevron" />
+        {trigger ?? (
+          <>
+            <span className="select-value">{current >= 0 ? options[current].label : "—"}</span>
+            <ChevronDown size={15} className="select-chevron" />
+          </>
+        )}
       </button>
       {open && btn.current && (
         <Popover anchor={btn.current} onClose={() => setOpen(false)}>
@@ -338,4 +344,66 @@ export function Toaster() {
     return () => { pushToast = null; clearTimeout(timer); };
   }, []);
   return msg ? createPortal(<div key={msg.id} className={`toast ${msg.bad ? "bad" : ""}`} role="status">{msg.bad ? <AlertCircle size={15} /> : <Check size={15} />} {msg.text}</div>, document.body) : null;
+}
+
+const IS_MAC = navigator.userAgent.includes("Mac");
+
+/** How one key of a Tauri accelerator looks on this OS ("CommandOrControl" → Ctrl on Windows, ⌘ on macOS). */
+function keyLabel(k: string, lang: string): string {
+  switch (k.toLowerCase()) {
+    case "commandorcontrol": case "cmdorctrl": case "cmdorcontrol": case "commandorctrl": return IS_MAC ? "⌘" : "Ctrl";
+    case "control": case "ctrl": return IS_MAC ? "⌃" : "Ctrl";
+    case "command": case "cmd": case "super": case "meta": case "win": return IS_MAC ? "⌘" : "Win";
+    case "alt": case "option": return IS_MAC ? "⌥" : "Alt";
+    case "shift": return IS_MAC ? "⇧" : lang === "fr" ? "Maj" : "Shift";
+    case "space": return lang === "fr" ? "Espace" : "Space";
+    case "enter": case "return": return lang === "fr" ? "Entrée" : "Enter";
+  }
+  const m = k.match(/^(?:Key|Digit)(.)$/);
+  return (m ? m[1] : k).replace(/^./, (c) => c.toUpperCase());
+}
+
+/** A shortcut drawn as keyboard keys. */
+export function Keys({ combo, lang = "en" }: { combo: string; lang?: string }) {
+  const parts = combo.split("+").map((p) => p.trim()).filter(Boolean);
+  return <span className="keys">{parts.map((p, i) => <kbd key={i}>{keyLabel(p, lang)}</kbd>)}</span>;
+}
+
+/** Turn a keydown into a Tauri accelerator, or null while only modifiers are held. */
+export function comboFromEvent(e: { ctrlKey: boolean; altKey: boolean; shiftKey: boolean; metaKey: boolean; code: string }, win = false): string | null {
+  if (/^(Control|Alt|Shift|Meta|OS)(Left|Right)?$/.test(e.code) || !e.code) return null;
+  const mods = [e.ctrlKey && "CommandOrControl", (e.metaKey || win) && "Super", e.altKey && "Alt", e.shiftKey && "Shift"].filter(Boolean);
+  const key = e.code.replace(/^Key(.)$/, "$1").replace(/^Digit(.)$/, "$1");
+  return [...mods, key].join("+");
+}
+
+/** Click, press the keys, done. Escape cancels. Windows grabs some Win combos itself: the Win chip adds that modifier. */
+export function ShortcutRecorder({ value, onChange, lang = "en", requireModifier = false, labels }: {
+  value: string; onChange: (v: string) => void; lang?: string; requireModifier?: boolean;
+  labels: { assign: string; press: string; win: string };
+}) {
+  const [recording, setRecording] = useState(false);
+  const [win, setWin] = useState(false);
+  const btn = useRef<HTMLButtonElement>(null);
+  const stop = () => { setRecording(false); setWin(false); };
+  return (
+    <span className="shortcut-rec">
+      <button ref={btn} type="button" className={`btn shortcut-btn ${recording ? "recording" : ""}`}
+        onClick={() => { setRecording(true); btn.current?.focus(); }}
+        onBlur={(e) => { if (!e.relatedTarget?.closest(".shortcut-rec")) stop(); }}
+        onKeyDown={(e) => {
+          if (!recording) return;
+          e.preventDefault();
+          e.stopPropagation(); // keep Escape from closing a surrounding modal
+          if (e.code === "Escape") return stop();
+          const combo = comboFromEvent(e, win);
+          if (!combo || (requireModifier && !combo.includes("+"))) return; // a global shortcut needs a modifier
+          onChange(combo);
+          stop();
+        }}>
+        {recording ? <span className="muted">{labels.press}</span> : value ? <Keys combo={value} lang={lang} /> : <span className="muted">{labels.assign}</span>}
+      </button>
+      {recording && <button type="button" className={`btn small ghost ${win ? "on" : ""}`} onMouseDown={(e) => e.preventDefault()} onClick={() => { setWin(!win); btn.current?.focus(); }} title={labels.win}><kbd>Win</kbd> +</button>}
+    </span>
+  );
 }

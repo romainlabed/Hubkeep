@@ -1,4 +1,4 @@
-import { Bot, Bug, Hand, MessageSquare, Send, User, CalendarDays, CheckCircle2, CheckSquare, CircleDot, CircleSlash, Columns3, FileText, Lightbulb, List, Loader2, Paperclip, Play, Plus, StickyNote, Tag, Trash2, TrendingUp, Wand2, X } from "lucide-react";
+import { Bot, Bug, Hand, MessageSquare, Send, User, CalendarDays, CheckCircle2, CheckSquare, ChevronRight, CircleDot, Eye, CircleSlash, FileText, Lightbulb, Loader2, Paperclip, Play, Plus, StickyNote, Tag, Trash2, TrendingUp, Wand2, X } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactElement } from "react";
 import { api, type Comment, type Item, type Upload } from "../lib/api";
 import { useAction, useLive } from "../lib/hooks";
@@ -18,13 +18,14 @@ export const KIND_ICON: Record<Item["kind"], ReactElement> = {
 };
 const KINDS: Item["kind"][] = ["idea", "bug", "improvement", "task", "note"];
 const PRIORITIES: Item["priority"][] = ["low", "medium", "high"];
-const STATUSES: Item["status"][] = ["inbox", "todo", "doing", "done", "wontfix"];
-const OPEN: Item["status"][] = ["inbox", "todo", "doing"];
+const STATUSES: Item["status"][] = ["inbox", "todo", "doing", "review", "done", "wontfix"];
+const OPEN: Item["status"][] = ["inbox", "todo", "doing", "review"];
 
 export const STATUS_ICON: Record<Item["status"], ReactElement> = {
   inbox: <FileText size={16} />,
   todo: <CircleDot size={16} />,
   doing: <Loader2 size={16} />,
+  review: <Eye size={16} />,
   done: <CheckCircle2 size={16} />,
   wontfix: <CircleSlash size={16} />,
 };
@@ -95,6 +96,34 @@ export function ItemCard({ item, onOpen, showProject }: { item: Item; onOpen: ()
         <span className="muted">#{item.id}</span>
       </div>
     </button>
+  );
+}
+
+/** One line of the grouped backlog; the status icon is a menu, the row opens the issue. */
+function IssueRow({ item: i, onOpen, onStatus }: { item: Item; onOpen: () => void; onStatus: (s: Item["status"]) => void }) {
+  const t = useT();
+  // a div, not a button: it holds the status menu's button
+  return (
+    <div role="button" tabIndex={0} className="group-row" onClick={onOpen} draggable onDragStart={(e) => e.dataTransfer.setData("text/item", String(i.id))}
+      onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); onOpen(); } }}>
+      {/* React events bubble out of the menu's portal: stop them before they open the row */}
+      <span onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+        <Select className="status-pick" value={i.status} label={t("status")} onChange={onStatus} trigger={<span className={`status-ico st-${i.status}`}>{STATUS_ICON[i.status]}</span>}
+          options={STATUSES.map((k) => ({ value: k, label: <span className={`row gap st-${k}`}>{STATUS_ICON[k]} {t(k as Key)}</span> }))} />
+      </span>
+      <span className={`prio-dot prio-${i.priority}`} title={`${t("priority")} : ${t(i.priority)}`} />
+      <strong className="group-title">{i.title}</strong>
+      <span className="group-extra">
+        {i.labels.map((l) => <LabelChip key={l} name={l} />)}
+        {i.due_date && <span className={`due ${dueState(i.due_date, i.status)}`}><CalendarDays size={12} /> {i.due_date}</span>}
+        {i.plan && <span title={t("plan")}><Wand2 size={13} /></span>}
+        {i.attachments.length > 0 && <span><Paperclip size={12} /> {i.attachments.length}</span>}
+        {i.comment_count > 0 && <span><MessageSquare size={12} /> {i.comment_count}</span>}
+        {i.claimed_by && <span className="claimed" title={t("claimedByAgent")}><Hand size={13} /></span>}
+      </span>
+      <span className={`kind kind-${i.kind}`}>{KIND_ICON[i.kind]} {t(i.kind)}</span>
+      <span className="muted group-id">#{i.id}</span>
+    </div>
   );
 }
 
@@ -262,13 +291,16 @@ export function ItemModal({ item, projectId, initialStatus, known = [], onClose 
   );
 }
 
-/** GitHub-like issue list with filters, plus a board view. */
+const FOLD_KEY = "hubkeep.backlogFolded";
+const loadFolded = (): Item["status"][] => { try { return JSON.parse(localStorage.getItem(FOLD_KEY) ?? ""); } catch { return ["done", "wontfix"]; } };
+
+/** Backlog: one collapsible section per status, one line per issue, with filters. Drop a row on a section to move it. */
 export function Issues({ projectId }: { projectId: number }) {
   const t = useT();
-  const lang = useLang();
   const { data } = useLive(() => api.listItems(projectId), [projectId]);
-  const [view, setView] = useState<"list" | "board">("list");
-  const [state, setState] = useState<"open" | "closed" | "all">("open");
+  const [folded, setFolded] = useState(loadFolded);
+  const [over, setOver] = useState<Item["status"] | null>(null);
+  const { error, run } = useAction();
   const [q, setQ] = useState("");
   const [kind, setKind] = useState<string>("");
   const [prio, setPrio] = useState<string>("");
@@ -276,10 +308,14 @@ export function Issues({ projectId }: { projectId: number }) {
   const [open, setOpen] = useState<Item | "new" | null>(null);
   const items = data ?? [];
   const known = useMemo(() => [...new Set(items.flatMap((i) => i.labels))].sort(), [items]);
-  const openCount = items.filter((i) => OPEN.includes(i.status)).length;
+  const move = (id: number, status: Item["status"]) => run(() => api.tool("update_item", { id, status }));
+  const toggle = (s: Item["status"]) => {
+    const v = folded.includes(s) ? folded.filter((x) => x !== s) : [...folded, s];
+    localStorage.setItem(FOLD_KEY, JSON.stringify(v));
+    setFolded(v);
+  };
 
   const list = items.filter((i) =>
-    (state === "all" || (state === "open") === OPEN.includes(i.status)) &&
     (!kind || i.kind === kind) && (!prio || i.priority === prio) && (!label || i.labels.includes(label)) &&
     (i.title + " " + i.body).toLowerCase().includes(q.toLowerCase()),
   );
@@ -292,44 +328,27 @@ export function Issues({ projectId }: { projectId: number }) {
         <Select value={prio} label={t("priority")} options={[{ value: "", label: t("allPriorities") }, ...PRIORITIES.map((k) => ({ value: k, label: t(k) }))]} onChange={setPrio} />
         {known.length > 0 && <Select value={label} label={t("labels")} options={[{ value: "", label: t("allLabels") }, ...known.map((k) => ({ value: k, label: <LabelChip name={k} /> }))]} onChange={setLabel} />}
         <span className="grow" />
-        <div className="segmented">
-          <button className={view === "list" ? "on" : ""} onClick={() => setView("list")} aria-label={t("listView")}><List size={15} /></button>
-          <button className={view === "board" ? "on" : ""} onClick={() => setView("board")} aria-label={t("boardView")}><Columns3 size={15} /></button>
-        </div>
         <button className="btn primary" onClick={() => setOpen("new")}><Plus size={15} /> {t("newIssue")}</button>
       </div>
 
-      {view === "board" ? <Board projectId={projectId} columns={["inbox", "todo", "doing", "done"]} /> : (
-        <section className="issue-list">
-          <header className="issue-list-head">
-            <button className={state === "open" ? "on" : ""} onClick={() => setState("open")}><CircleDot size={15} /> {openCount} {t("openIssues")}</button>
-            <button className={state === "closed" ? "on" : ""} onClick={() => setState("closed")}><CheckCircle2 size={15} /> {items.length - openCount} {t("closedIssues")}</button>
-            <button className={state === "all" ? "on" : ""} onClick={() => setState("all")}>{t("all")}</button>
-          </header>
-          {list.length === 0 ? <p className="muted issue-empty">{t("noIssues")}</p> : list.map((i) => (
-            <button key={i.id} className="issue-row" onClick={() => setOpen(i)}>
-              <span className={`status-ico st-${i.status}`} title={t(i.status as Key)}>{STATUS_ICON[i.status]}</span>
-              <div className="issue-body">
-                <div className="issue-title-line">
-                  <strong>{i.title}</strong>
-                  {i.labels.map((l) => <LabelChip key={l} name={l} />)}
-                </div>
-                <div className="issue-meta">
-                  <span>#{i.id}</span>
-                  <span className={`kind kind-${i.kind}`}>{KIND_ICON[i.kind]} {t(i.kind)}</span>
-                  <span>{t("updatedAgo", { t: timeAgo(i.updated_at, lang) })}</span>
-                  {i.due_date && <span className={`due ${dueState(i.due_date, i.status)}`}><CalendarDays size={12} /> {i.due_date}</span>}
-                  {i.plan && <span><Wand2 size={12} /> {t("plan")}</span>}
-                  {i.attachments.length > 0 && <span><Paperclip size={12} /> {i.attachments.length}</span>}
-                  {i.comment_count > 0 && <span><MessageSquare size={12} /> {i.comment_count}</span>}
-                  {i.claimed_by && <span className="claimed"><Hand size={12} /> {t("claimed")}</span>}
-                </div>
-              </div>
-              <span className={`prio-pill prio-${i.priority}`}><i /> {t(i.priority)}</span>
+      <ErrorLine error={error} />
+      {STATUSES.filter((s) => s !== "wontfix" || items.some((i) => i.status === s)).map((s) => {
+        const rows = list.filter((i) => i.status === s);
+        const shut = folded.includes(s);
+        return (
+          <section key={s} className={`issue-group ${over === s ? "drop" : ""}`}
+            onDragOver={(e) => { e.preventDefault(); setOver(s); }}
+            onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setOver(null); }}
+            onDrop={(e) => { setOver(null); const id = Number(e.dataTransfer.getData("text/item")); if (id) move(id, s); }}>
+            <button className="group-head" aria-expanded={!shut} onClick={() => toggle(s)}>
+              <span className={`status-ico st-${s}`}>{STATUS_ICON[s]}</span>
+              {t(s as Key)} <span className="count">{rows.length}</span>
+              <ChevronRight size={15} className={`group-chev ${shut ? "" : "open"}`} />
             </button>
-          ))}
-        </section>
-      )}
+            {!shut && rows.map((i) => <IssueRow key={i.id} item={i} onOpen={() => setOpen(i)} onStatus={(st) => move(i.id, st)} />)}
+          </section>
+        );
+      })}
       {open && <ItemModal item={open === "new" ? undefined : open} projectId={projectId} known={known} onClose={() => setOpen(null)} />}
     </div>
   );

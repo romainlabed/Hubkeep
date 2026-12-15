@@ -11,10 +11,12 @@ mod scheduler;
 mod server;
 mod settings;
 mod tools;
+mod winctl;
 
 use rusqlite::Connection;
 use settings::Settings;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, TrayIconBuilder, TrayIconEvent};
@@ -84,6 +86,41 @@ fn show_main(app: &AppHandle) {
     }
 }
 
+static CAPTURING: AtomicBool = AtomicBool::new(false);
+
+/// Quick capture from the global shortcut, with the actions chosen in Settings:
+/// a screenshot first, then the capture window, then key combos (e.g. start a dictation tool).
+fn quick_capture(app: &AppHandle) {
+    if CAPTURING.swap(true, Ordering::SeqCst) {
+        // pressed again while waiting for a snip: open the window now; a late screenshot is added to the draft
+        show_main(app);
+        let _ = app.emit("hub://capture", serde_json::json!({"files": []}));
+        return;
+    }
+    let state = app.state::<Shared>().inner().clone();
+    let s = state.settings();
+    let mut files = vec![];
+    if s.capture_screenshot {
+        match winctl::screenshot(&state.data_dir.join("attachments")) {
+            Ok(Some(png)) => {
+                use base64::Engine;
+                files.push(serde_json::json!({"name": format!("capture-{}.png", chrono::Local::now().format("%Y%m%d-%H%M%S")), "mime": "image/png", "data": base64::engine::general_purpose::STANDARD.encode(png)}));
+            }
+            Ok(None) => {}
+            Err(err) => eprintln!("screenshot: {err}"),
+        }
+    }
+    show_main(app);
+    let _ = app.emit("hub://capture", serde_json::json!({"files": files}));
+    for combo in s.capture_keys.iter().filter(|c| !c.trim().is_empty()) {
+        std::thread::sleep(std::time::Duration::from_millis(600)); // let the window take focus first
+        if let Err(err) = winctl::send_keys(combo) {
+            eprintln!("capture keys: {err}");
+        }
+    }
+    CAPTURING.store(false, Ordering::SeqCst);
+}
+
 /// (Re)register the quick-capture shortcut from settings. Returns an error message for the UI.
 pub fn apply_shortcut(app: &AppHandle, shortcut: &str) -> Option<String> {
     let gs = app.global_shortcut();
@@ -116,8 +153,8 @@ pub fn run() {
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, _shortcut, event| {
                     if event.state() == ShortcutState::Pressed {
-                        show_main(app);
-                        let _ = app.emit("hub://capture", ());
+                        let app = app.clone();
+                        std::thread::spawn(move || quick_capture(&app));
                     }
                 })
                 .build(),
@@ -141,6 +178,7 @@ pub fn run() {
                 server_error: RwLock::new(None),
             });
             app.manage(state.clone());
+            assistant::migrate_legacy_key(&state);
 
             // WSL detection spawns a process: keep it off the UI thread.
             let s = state.clone();
@@ -228,9 +266,12 @@ pub fn run() {
             commands::generate_recap,
             commands::list_recaps,
             commands::refresh_health,
-            commands::set_api_key,
-            commands::delete_api_key,
+            commands::set_ai_key_secret,
+            commands::delete_ai_key_secret,
+            commands::reveal_ai_key,
             commands::has_api_key,
+            commands::project_logo,
+            commands::set_project_logo,
             commands::integration_status,
             commands::import_projects,
             commands::usage_stats,

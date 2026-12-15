@@ -1,5 +1,5 @@
 import { openPath, openUrl } from "@tauri-apps/plugin-opener";
-import { ArrowLeft, BookOpen, CircleDot, FolderGit2, FolderOpen, GitCommit, GitPullRequest, Inbox, ListTodo, Pencil, Trash2 } from "lucide-react";
+import { ArrowLeft, BookOpen, CircleDot, FolderGit2, FolderOpen, GitCommit, GitPullRequest, ImagePlus, Inbox, ListTodo, Pencil, Trash2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Board, Issues } from "../components/Backlog";
 import { EventsView } from "../components/Events";
@@ -8,7 +8,7 @@ import { Select } from "../components/controls";
 import { SessionCard } from "../components/Sessions";
 import type { Page } from "../components/Shell";
 import { Empty, ErrorLine, Modal, ProjectLogo, projectHue, Spinner } from "../components/ui";
-import { api, type Project } from "../lib/api";
+import { api, toUploads, type Project } from "../lib/api";
 import { timeAgo } from "../lib/format";
 import { useAction, useLive } from "../lib/hooks";
 import { useLang, useT, type Key } from "../lib/i18n";
@@ -35,10 +35,10 @@ export function ProjectDetail({ id, tab, go, dormantDays }: { id: number; tab?: 
 
   return (
     <div className="page">
-      <header className="page-head project-hero" style={{ "--h": projectHue(p.name) } as React.CSSProperties}>
+      <header className="page-head project-hero" style={{ "--h": projectHue(p.name, p.color) } as React.CSSProperties}>
         <div className="row gap">
           <button className="icon-btn" onClick={() => go({ name: "projects" })} aria-label="back"><ArrowLeft size={18} /></button>
-          <ProjectLogo name={p.name} size={56} />
+          <ProjectLogo name={p.name} size={56} project={p} />
           <div className="ph-text">
             <h1>{p.name}</h1>
             {(p.description || p.health?.readme) && <p className="ph-desc">{p.description || p.health?.readme}</p>}
@@ -135,8 +135,10 @@ export function ProjectDetail({ id, tab, go, dormantDays }: { id: number; tab?: 
 
 function EditProject({ p, onClose, onDeleted }: { p: Project; onClose: () => void; onDeleted: () => void }) {
   const t = useT();
-  const [d, setD] = useState({ name: p.name, description: p.description ?? "", repo_url: p.repo_url ?? "", lidspace_url: p.lidspace_url ?? "" });
+  const [d, setD] = useState({ name: p.name, description: p.description ?? "", repo_url: p.repo_url ?? "", lidspace_url: p.lidspace_url ?? "", color: p.color ?? "" });
   const { busy, error, run } = useAction();
+  const live = useLive(() => api.getProject(p.id), [p.id]); // the logo changes right away, before Save
+  const shown = { ...(live.data?.project ?? p), color: d.color || null };
   return (
     <Modal
       title={t("edit")}
@@ -152,6 +154,21 @@ function EditProject({ p, onClose, onDeleted }: { p: Project; onClose: () => voi
         </>
       }
     >
+      <div className="field">
+        <span>{t("logo")}</span>
+        <div className="row gap">
+          <ProjectLogo name={d.name || p.name} size={48} project={shown} />
+          <label className="btn small">
+            <ImagePlus size={14} /> {t("chooseImage")}
+            <input type="file" hidden accept=".png,.jpg,.jpeg,.webp,.svg,.ico" onChange={(e) => { const f = e.target.files?.[0]; if (f) run(async () => { const [u] = await toUploads([f]); await api.setProjectLogo(p.id, u); }); e.target.value = ""; }} />
+          </label>
+          {shown.logo_path && <button type="button" className="btn small ghost" onClick={() => run(() => api.setProjectLogo(p.id, null))}><X size={14} /> {t("removeLogo")}</button>}
+          <span className="grow" />
+          <input type="color" value={d.color || "#7c5cff"} onChange={(e) => setD({ ...d, color: e.target.value })} aria-label={t("projectColor")} title={t("projectColor")} />
+          {d.color && <button type="button" className="icon-btn" onClick={() => setD({ ...d, color: "" })} aria-label={t("clear")}><X size={14} /></button>}
+        </div>
+        <p className="muted small">{t("logoHint")}</p>
+      </div>
       <label className="field"><span>{t("name")}</span><input value={d.name} onChange={(e) => setD({ ...d, name: e.target.value })} /></label>
       <label className="field"><span>{t("description")}</span><textarea rows={3} value={d.description} onChange={(e) => setD({ ...d, description: e.target.value })} /></label>
       <label className="field"><span>{t("repository")}</span><input value={d.repo_url} placeholder="https://github.com/…" onChange={(e) => setD({ ...d, repo_url: e.target.value })} /></label>

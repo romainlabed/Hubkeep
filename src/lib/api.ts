@@ -10,6 +10,9 @@ export type Settings = {
   autostart: boolean;
   start_minimized: boolean;
   capture_shortcut: string;
+  capture_screenshot: boolean;
+  capture_keys: string[];
+  auto_triage: boolean;
   port: number;
   wsl_distro: string;
   roots: string[];
@@ -23,6 +26,8 @@ export type Settings = {
   resume_command: string;
   launch_command: string;
   stale_minutes: number;
+  ai_keys: AiKey[];
+  active_ai_key: string;
   model: string;
   summary_model: string;
   effort: string;
@@ -38,6 +43,8 @@ export type Settings = {
   dormant_days: number;
   auto_update: boolean;
 };
+
+export type AiKey = { id: string; name: string; provider: "anthropic" | "openai"; base_url: string; model: string };
 
 export type Health = {
   last_commit_at?: string;
@@ -62,6 +69,8 @@ export type Project = {
   created_at: string;
   last_activity: string | null;
   health: Health | null;
+  color: string | null;
+  logo_path: string | null;
   open_items: number;
   inbox: number;
   active_sessions: number;
@@ -94,7 +103,7 @@ export type Item = {
   kind: "idea" | "bug" | "improvement" | "task" | "note";
   title: string;
   body: string;
-  status: "inbox" | "todo" | "doing" | "done" | "wontfix";
+  status: "inbox" | "todo" | "doing" | "review" | "done" | "wontfix";
   priority: "low" | "medium" | "high";
   plan: string | null;
   labels: string[];
@@ -120,8 +129,8 @@ export type Dashboard = {
   recap: Recap | null;
   server_error: string | null;
   daily: { day: string; sessions: number; done: number }[];
-  backlog: { inbox: number; todo: number; doing: number; done: number };
-  top: { id: number; name: string; sessions: number }[];
+  backlog: { inbox: number; todo: number; doing: number; review: number; done: number };
+  top: { id: number; name: string; color: string | null; logo_path: string | null; sessions: number }[];
 };
 
 export type Integration = {
@@ -156,7 +165,7 @@ export const api = {
   deleteAttachment: (id: number) => invoke<void>("delete_attachment", { id }),
   readAttachment: (id: number) => invoke<string>("read_attachment", { id }),
   capture: (projectId: number | null, note: string, files: Upload[]) => invoke<number>("capture", { projectId, note, files }),
-  resumeSession: (id: string) => invoke<void>("resume_session", { id }),
+  resumeSession: (id: string) => invoke<boolean>("resume_session", { id }), // true = an open tab was focused
   launchItem: (id: number) => invoke<void>("launch_item", { id }),
   deleteSession: (id: string) => invoke<void>("delete_session", { id }),
   summarizeSession: (id: string) => invoke<string>("summarize_session", { id }),
@@ -170,9 +179,12 @@ export const api = {
   generateRecap: (period: string) => invoke<string>("generate_recap", { period }),
   listRecaps: () => invoke<Recap[]>("list_recaps"),
   refreshHealth: () => invoke<void>("refresh_health"),
-  setApiKey: (key: string) => invoke<void>("set_api_key", { key }),
-  deleteApiKey: () => invoke<void>("delete_api_key"),
+  setAiKeySecret: (id: string, secret: string) => invoke<void>("set_ai_key_secret", { id, secret }),
+  deleteAiKeySecret: (id: string) => invoke<void>("delete_ai_key_secret", { id }),
+  revealAiKey: (id: string) => invoke<string | null>("reveal_ai_key", { id }),
   hasApiKey: () => invoke<boolean>("has_api_key"),
+  projectLogo: (id: number) => invoke<string | null>("project_logo", { id }),
+  setProjectLogo: (id: number, file: Upload | null) => invoke<void>("set_project_logo", { id, file }),
   integration: () => invoke<Integration>("integration_status"),
   importProjects: () => invoke<number>("import_projects"),
   usage: () => invoke<{ day: string; input_tokens: number; output_tokens: number }[]>("usage_stats"),

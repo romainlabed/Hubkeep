@@ -68,9 +68,9 @@ export function Projects({ go, dormantDays }: { go: (p: Page) => void; dormantDa
       ) : (
         <div className="project-grid">
           {list.map((p) => (
-            <button key={p.id} className="project-card" style={{ "--h": projectHue(p.name) } as React.CSSProperties} onClick={() => go({ name: "project", projectId: p.id })}>
+            <button key={p.id} className="project-card" style={{ "--h": projectHue(p.name, p.color) } as React.CSSProperties} onClick={() => go({ name: "project", projectId: p.id })}>
               <div className="pc-head">
-                <ProjectLogo name={p.name} />
+                <ProjectLogo name={p.name} project={p} />
                 <div className="pc-title">
                   <strong className="project-name">{p.name}</strong>
                   <span className="muted small mono clamp" title={p.path}>{p.path.split("/").slice(-2).join("/")}</span>

@@ -106,13 +106,13 @@ export function Dashboard({ go }: { go: (p: Page) => void }) {
         <div className="dash-side">
           <section className="panel">
             <h2><ListTodo size={16} /> {t("backlogChart")}</h2>
-            <StackBar label={t("backlogChart")} parts={(["inbox", "todo", "doing", "done"] as const).map((k) => ({ name: t(k), value: data.backlog[k] }))} />
+            <StackBar label={t("backlogChart")} parts={(["inbox", "todo", "doing", "review", "done"] as const).map((k) => ({ name: t(k), value: data.backlog[k] }))} />
           </section>
 
           <section className="panel">
             <h2><Flame size={16} /> {t("busiest")}</h2>
             {data.top.length === 0 ? <p className="muted small">{t("noData")}</p> : (
-              <RankBars rows={data.top.map((p) => ({ key: p.id, value: p.sessions, name: <><ProjectLogo name={p.name} size={22} /> {p.name}</>, onClick: () => go({ name: "project", projectId: p.id }) }))} />
+              <RankBars rows={data.top.map((p) => ({ key: p.id, value: p.sessions, name: <><ProjectLogo name={p.name} size={22} project={p} /> {p.name}</>, onClick: () => go({ name: "project", projectId: p.id }) }))} />
             )}
           </section>
 
