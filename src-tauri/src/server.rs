@@ -43,6 +43,9 @@ async fn mcp_route(State(state): State<Shared>, headers: HeaderMap, body: Bytes)
     if let Err(r) = guard(&headers) {
         return r;
     }
+    if !state.settings().mcp_enabled {
+        return StatusCode::NOT_FOUND.into_response();
+    }
     let Ok(msg) = serde_json::from_slice::<Value>(&body) else {
         return (StatusCode::BAD_REQUEST, Json(serde_json::json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": "parse error"}}))).into_response();
     };

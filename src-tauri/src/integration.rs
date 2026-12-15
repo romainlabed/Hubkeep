@@ -1,4 +1,4 @@
-//! WSL detection, Claude Code hook/MCP installation, project import.
+//! WSL detection, Claude Code hook installation, project import.
 use crate::{db, launcher, paths, AppState, WslInfo};
 use serde_json::{json, Value};
 use std::os::windows::process::CommandExt;
@@ -36,6 +36,9 @@ pub fn detect_and_store(state: &AppState) {
         }
     }
     *state.wsl.write().unwrap() = info;
+    if let Err(e) = sync_hooks(state) {
+        eprintln!("hooks: {e}");
+    }
     state.emit_changed();
 }
 
@@ -82,8 +85,24 @@ pub fn add_hooks(settings: &mut Value, port: u16) {
     }
 }
 
+/// Installed and pointing at the current port.
 pub fn hooks_installed(state: &AppState) -> bool {
-    settings_file(state).ok().and_then(|p| std::fs::read_to_string(p).ok()).map_or(false, |s| s.contains(MARKER))
+    let cmd = hook_command(state.settings().port);
+    settings_file(state).ok().and_then(|p| std::fs::read_to_string(p).ok()).map_or(false, |s| s.contains(&cmd))
+}
+
+/// Make ~/.claude/settings.json match the hooks_enabled setting (first launch, port change, toggle).
+pub fn sync_hooks(state: &AppState) -> anyhow::Result<()> {
+    // an isolated instance (HUBKEEP_DATA_DIR) must never touch the user's real Claude Code settings
+    if std::env::var_os("HUBKEEP_DATA_DIR").is_some() {
+        return Ok(());
+    }
+    let has_any = settings_file(state).ok().and_then(|p| std::fs::read_to_string(p).ok()).map_or(false, |s| s.contains(MARKER));
+    match (state.settings().hooks_enabled, hooks_installed(state), has_any) {
+        (true, false, _) => install_hooks(state).map(drop),
+        (false, _, true) => uninstall_hooks(state).map(drop),
+        _ => Ok(()),
+    }
 }
 
 fn edit_settings(state: &AppState, f: impl FnOnce(&mut Value)) -> anyhow::Result<String> {
@@ -112,18 +131,6 @@ pub fn install_hooks(state: &AppState) -> anyhow::Result<String> {
 
 pub fn uninstall_hooks(state: &AppState) -> anyhow::Result<String> {
     edit_settings(state, strip_hooks)
-}
-
-pub fn register_mcp(state: &AppState) -> anyhow::Result<String> {
-    let s = state.settings();
-    let script = format!(
-        "claude mcp remove --scope user hubkeep >/dev/null 2>&1; claude mcp add --scope user --transport http hubkeep http://127.0.0.1:{}/mcp",
-        s.port
-    );
-    let out = launcher::wsl_command(state).args(["-e", &s.shell, "-lic", &script]).output()?;
-    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    anyhow::ensure!(out.status.success(), "claude mcp add failed: {text}");
-    Ok(text.trim().to_string())
 }
 
 /// Register every git repository found under the configured roots (and group folders).
@@ -181,5 +188,15 @@ mod tests {
         strip_hooks(&mut v);
         assert_eq!(v["hooks"]["Stop"][0]["hooks"][0]["command"], "say done");
         assert!(v["hooks"].get("SessionStart").is_none());
+    }
+
+    #[test]
+    fn installed_check_matches_written_file_and_port() {
+        // hooks_installed searches the raw file text for the command: serde must not escape it
+        let mut v = json!({});
+        add_hooks(&mut v, 40821);
+        let file = serde_json::to_string_pretty(&v).unwrap();
+        assert!(file.contains(&hook_command(40821)));
+        assert!(!file.contains(&hook_command(47821)));
     }
 }
