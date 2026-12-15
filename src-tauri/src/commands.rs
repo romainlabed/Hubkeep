@@ -27,6 +27,22 @@ pub fn get_settings(state: State<Shared>) -> Settings {
     state.settings()
 }
 
+#[tauri::command]
+pub fn default_settings() -> Settings {
+    Settings::default()
+}
+
+#[tauri::command]
+pub fn item_comments(state: State<Shared>, id: i64) -> R<Vec<Value>> {
+    db::query(&state.db.lock().unwrap(), "SELECT id, author, body, at FROM comments WHERE item_id = ?1 ORDER BY id", &[&id]).map_err(e)
+}
+
+/// Every tool the MCP server can expose, for the per-tool switches in Settings.
+#[tauri::command]
+pub fn mcp_tools() -> Vec<serde_json::Value> {
+    tools::definitions().into_iter().map(|(name, description, _, _)| serde_json::json!({"name": name, "description": description})).collect()
+}
+
 /// Save and apply. Returns warnings (e.g. a shortcut already taken, a restart needed).
 #[tauri::command]
 pub fn save_settings(state: State<Shared>, settings: Settings) -> R<Vec<String>> {
@@ -44,6 +60,11 @@ pub fn save_settings(state: State<Shared>, settings: Settings) -> R<Vec<String>>
     }
     if old.port != settings.port {
         warnings.push("restart".into());
+    }
+    if old.hooks_enabled != settings.hooks_enabled {
+        if let Err(err) = integration::sync_hooks(&state) {
+            warnings.push(format!("hooks: {err}"));
+        }
     }
     if old.wsl_distro != settings.wsl_distro {
         let s = state.inner().clone();
@@ -68,7 +89,20 @@ pub fn dashboard(state: State<Shared>) -> R<Value> {
         (SELECT count(*) FROM items WHERE status = 'inbox') AS inbox,
         (SELECT count(*) FROM items WHERE status = 'done' AND updated_at >= date('now','-7 day')) AS done_week", &[]).map_err(e)?;
     let recap = db::query_one(&conn, "SELECT * FROM recaps ORDER BY id DESC LIMIT 1", &[]).map_err(e)?;
-    Ok(json!({"sessions": sessions, "recent": recent, "events": events, "stats": stats, "recap": recap, "server_error": *state.server_error.read().unwrap()}))
+    // charts: last 14 local days, backlog by status, busiest projects this week
+    let daily = db::query(&conn, "WITH RECURSIVE d(day) AS (SELECT date('now','localtime','-13 day') UNION ALL SELECT date(day,'+1 day') FROM d WHERE day < date('now','localtime'))
+        SELECT d.day,
+          (SELECT count(*) FROM sessions s WHERE date(s.started_at,'localtime') = d.day) AS sessions,
+          (SELECT count(*) FROM items i WHERE i.status = 'done' AND date(i.updated_at,'localtime') = d.day) AS done
+        FROM d ORDER BY d.day", &[]).map_err(e)?;
+    let backlog = db::query_one(&conn, "SELECT
+        (SELECT count(*) FROM items WHERE status = 'inbox') AS inbox,
+        (SELECT count(*) FROM items WHERE status = 'todo') AS todo,
+        (SELECT count(*) FROM items WHERE status = 'doing') AS doing,
+        (SELECT count(*) FROM items WHERE status = 'done') AS done", &[]).map_err(e)?;
+    let top = db::query(&conn, "SELECT p.id, p.name, count(*) AS sessions FROM sessions s JOIN projects p ON p.id = s.project_id
+        WHERE s.started_at >= datetime('now','-7 day') GROUP BY p.id ORDER BY sessions DESC LIMIT 5", &[]).map_err(e)?;
+    Ok(json!({"sessions": sessions, "recent": recent, "events": events, "stats": stats, "recap": recap, "daily": daily, "backlog": backlog, "top": top, "server_error": *state.server_error.read().unwrap()}))
 }
 
 #[tauri::command]
@@ -89,7 +123,10 @@ pub fn list_projects(state: State<Shared>) -> R<Vec<Value>> {
 pub fn get_project(state: State<Shared>, id: i64) -> R<Value> {
     let (project, sessions, events) = {
         let conn = state.db.lock().unwrap();
-        let project = db::query(&conn, "SELECT * FROM projects WHERE id = ?1", &[&id]).map_err(e)?;
+        let project = db::query(&conn, "SELECT p.*,
+            (SELECT count(*) FROM items i WHERE i.project_id = p.id AND i.status IN ('todo','doing')) AS open_items,
+            (SELECT count(*) FROM items i WHERE i.project_id = p.id AND i.status = 'inbox') AS inbox
+            FROM projects p WHERE p.id = ?1", &[&id]).map_err(e)?;
         let sessions = db::query(&conn, "SELECT * FROM sessions WHERE project_id = ?1 ORDER BY started_at DESC", &[&id]).map_err(e)?;
         let events = db::query(&conn, "SELECT * FROM events WHERE project_id = ?1 ORDER BY id DESC LIMIT 200", &[&id]).map_err(e)?;
         (project, sessions, events)
@@ -147,12 +184,13 @@ pub fn delete_project(state: State<Shared>, id: i64) -> R<()> {
 #[tauri::command]
 pub fn list_items(state: State<Shared>, project_id: Option<i64>, status: Option<String>) -> R<Vec<Value>> {
     let conn = state.db.lock().unwrap();
-    let mut items = db::query(&conn, "SELECT i.*, p.name AS project_name FROM items i LEFT JOIN projects p ON p.id = i.project_id
+    let mut items = db::query(&conn, "SELECT i.*, p.name AS project_name, (SELECT count(*) FROM comments c WHERE c.item_id = i.id) AS comment_count FROM items i LEFT JOIN projects p ON p.id = i.project_id
         WHERE (?1 IS NULL OR i.project_id = ?1) AND (?2 IS NULL OR i.status = ?2)
         ORDER BY CASE i.priority WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END, i.updated_at DESC", &[&project_id, &status]).map_err(e)?;
     for it in items.iter_mut() {
         let id = it["id"].as_i64().unwrap_or(0);
         it["attachments"] = json!(db::query(&conn, "SELECT id, file_name, mime FROM attachments WHERE item_id = ?1", &[&id]).map_err(e)?);
+        it["labels"] = it["labels"].as_str().and_then(|l| serde_json::from_str(l).ok()).unwrap_or(json!([]));
     }
     Ok(items)
 }
@@ -166,17 +204,7 @@ pub fn run_tool(state: State<Shared>, name: String, args: Value) -> R<String> {
 
 #[tauri::command]
 pub fn delete_item(state: State<Shared>, id: i64) -> R<()> {
-    let files = {
-        let conn = state.db.lock().unwrap();
-        let files = db::query(&conn, "SELECT path FROM attachments WHERE item_id = ?1", &[&id]).map_err(e)?;
-        conn.execute("DELETE FROM items WHERE id = ?1", [id]).map_err(e)?;
-        files
-    };
-    for f in files {
-        let _ = std::fs::remove_file(f["path"].as_str().unwrap_or(""));
-    }
-    state.emit_changed();
-    Ok(())
+    tools::call(&state, "delete_item", &json!({"id": id})).map(|_| ()).map_err(e)
 }
 
 const MAX_ATTACHMENT: usize = 20 * 1024 * 1024;
@@ -222,6 +250,42 @@ pub fn read_attachment(state: State<Shared>, id: i64) -> R<String> {
         conn.query_row("SELECT path, mime FROM attachments WHERE id = ?1", [id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).map_err(e)?
     };
     let bytes = std::fs::read(path).map_err(e)?;
+    Ok(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
+}
+
+fn project_dir(state: &Shared, id: i64) -> Result<std::path::PathBuf, String> {
+    let path: String = state.db.lock().unwrap().query_row("SELECT path FROM projects WHERE id = ?1", [id], |r| r.get(0)).map_err(e)?;
+    std::fs::canonicalize(state.win_path(&path)).map_err(e)
+}
+
+/// The project's README (README.md, readme.md…), or None.
+#[tauri::command]
+pub fn project_readme(state: State<Shared>, id: i64) -> R<Option<String>> {
+    let dir = project_dir(&state, id)?;
+    let Ok(entries) = std::fs::read_dir(&dir) else { return Ok(None) };
+    let found = entries.flatten().map(|en| en.path()).find(|p| {
+        p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.eq_ignore_ascii_case("readme.md"))
+    });
+    Ok(found.and_then(|p| std::fs::read_to_string(p).ok()))
+}
+
+/// An image referenced by the README, as a data URL. Only images, only inside the project folder.
+#[tauri::command]
+pub fn project_image(state: State<Shared>, id: i64, path: String) -> R<String> {
+    let dir = project_dir(&state, id)?;
+    let file = std::fs::canonicalize(dir.join(path.trim_start_matches(['/', '\\']))).map_err(e)?;
+    if !file.starts_with(&dir) {
+        return Err("path outside the project".into());
+    }
+    let ext = file.extension().and_then(|x| x.to_str()).unwrap_or("").to_ascii_lowercase();
+    let mime = match ext.as_str() {
+        "png" => "image/png", "jpg" | "jpeg" => "image/jpeg", "gif" => "image/gif", "webp" => "image/webp", "svg" => "image/svg+xml", "ico" => "image/x-icon",
+        _ => return Err("not an image".into()),
+    };
+    if std::fs::metadata(&file).map_err(e)?.len() > 15 * 1024 * 1024 {
+        return Err("image too large".into());
+    }
+    let bytes = std::fs::read(file).map_err(e)?;
     Ok(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
 }
 
@@ -458,22 +522,6 @@ pub fn integration_status(state: State<Shared>) -> Value {
         "data_dir": state.data_dir.to_string_lossy(),
         "version": env!("CARGO_PKG_VERSION"),
     })
-}
-
-#[tauri::command]
-pub fn install_hooks(state: State<Shared>) -> R<String> {
-    integration::install_hooks(&state).map_err(e)
-}
-
-#[tauri::command]
-pub fn uninstall_hooks(state: State<Shared>) -> R<String> {
-    integration::uninstall_hooks(&state).map_err(e)
-}
-
-#[tauri::command]
-pub async fn register_mcp(state: State<'_, Shared>) -> R<String> {
-    let s = state.inner().clone();
-    tokio::task::spawn_blocking(move || integration::register_mcp(&s)).await.map_err(e)?.map_err(e)
 }
 
 #[tauri::command]

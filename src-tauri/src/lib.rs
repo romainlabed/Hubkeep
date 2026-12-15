@@ -195,6 +195,11 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_settings,
+            commands::default_settings,
+            commands::mcp_tools,
+            commands::item_comments,
+            commands::project_readme,
+            commands::project_image,
             commands::save_settings,
             commands::dashboard,
             commands::list_projects,
@@ -227,9 +232,6 @@ pub fn run() {
             commands::delete_api_key,
             commands::has_api_key,
             commands::integration_status,
-            commands::install_hooks,
-            commands::uninstall_hooks,
-            commands::register_mcp,
             commands::import_projects,
             commands::usage_stats,
             commands::redetect_wsl,

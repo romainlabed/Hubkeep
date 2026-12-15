@@ -70,6 +70,13 @@ CREATE TABLE IF NOT EXISTS chat_messages (
   content TEXT NOT NULL,
   at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS comments (
+  id INTEGER PRIMARY KEY,
+  item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+  author TEXT NOT NULL,
+  body TEXT NOT NULL,
+  at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS recaps (
   id INTEGER PRIMARY KEY,
   period TEXT NOT NULL,
@@ -86,8 +93,17 @@ CREATE TABLE IF NOT EXISTS usage (
 pub fn open(path: &std::path::Path) -> anyhow::Result<Connection> {
     let conn = Connection::open(path)?;
     conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")?;
-    conn.execute_batch(SCHEMA)?;
+    migrate(&conn)?;
     Ok(conn)
+}
+
+fn migrate(conn: &Connection) -> anyhow::Result<()> {
+    conn.execute_batch(SCHEMA)?;
+    // columns added after the first release: ALTER fails when they already exist, which is fine
+    for sql in ["ALTER TABLE items ADD COLUMN labels TEXT NOT NULL DEFAULT '[]'", "ALTER TABLE items ADD COLUMN due_date TEXT", "ALTER TABLE items ADD COLUMN claimed_by TEXT"] {
+        let _ = conn.execute(sql, []);
+    }
+    Ok(())
 }
 
 pub fn now() -> String {
@@ -201,5 +217,44 @@ mod tests {
         add_usage(&c, 10, 5).unwrap();
         add_usage(&c, 1, 1).unwrap();
         assert_eq!(usage_today(&c), 17);
+    }
+
+    #[test]
+    fn labels_and_event_filters() {
+        let c = Connection::open_in_memory().unwrap();
+        migrate(&c).unwrap();
+        migrate(&c).unwrap(); // idempotent
+        let p = ensure_project(&c, "/p/App", "App").unwrap();
+        c.execute("INSERT INTO items (project_id, kind, title, labels, created_at, updated_at) VALUES (?1,'bug','x','[\"ui\",\"v2\"]','t','t')", [p]).unwrap();
+        c.execute("INSERT INTO items (project_id, kind, title, created_at, updated_at) VALUES (?1,'bug','y','t','t')", [p]).unwrap();
+        let labels = query(&c, "SELECT j.value AS label, count(*) AS items FROM items i, json_each(i.labels) j GROUP BY j.value ORDER BY label", &[]).unwrap();
+        assert_eq!(labels.len(), 2);
+        assert_eq!(labels[0]["label"], "ui");
+        c.execute("INSERT INTO events (project_id, kind, at) VALUES (?1,'waiting','2026-12-10T10:00:00Z'), (?1,'task','2026-12-12T10:00:00Z')", [p]).unwrap();
+        let kinds = json!(["waiting"]).to_string();
+        let since = "2026-12-01";
+        let rows = query(&c, "SELECT kind FROM events WHERE kind IN (SELECT value FROM json_each(?1)) AND datetime(at) >= datetime(?2)", &[&kinds, &since]).unwrap();
+        assert_eq!(rows.len(), 1);
+        let until = "2026-12-11";
+        let rows = query(&c, "SELECT kind FROM events WHERE datetime(at) < datetime(?1)", &[&until]).unwrap();
+        assert_eq!(rows[0]["kind"], "waiting");
+    }
+
+    #[test]
+    fn sessions_claims_and_comments() {
+        let c = Connection::open_in_memory().unwrap();
+        migrate(&c).unwrap();
+        let p = ensure_project(&c, "/p/App", "App").unwrap();
+        c.execute("INSERT INTO sessions (id, project_id, cwd, state, started_at, last_event_at) VALUES ('a',?1,'/p/App','working','t','t'), ('b',?1,'/p/App','ended','t','t')", [p]).unwrap();
+        c.execute("INSERT INTO items (project_id, kind, title, claimed_by, created_at, updated_at) VALUES (?1,'bug','x','a','t','t')", [p]).unwrap();
+        let sql = "SELECT s.id, (SELECT json_group_array(json_object('id', i.id, 'title', i.title)) FROM items i WHERE i.claimed_by = s.id) AS claimed
+            FROM sessions s WHERE CASE ?1 WHEN 'active' THEN s.state != 'ended' ELSE s.state = ?1 END";
+        let active = query(&c, sql, &[&"active"]).unwrap();
+        assert_eq!(active.len(), 1);
+        assert_eq!(active[0]["claimed"], r#"[{"id":1,"title":"x"}]"#);
+        assert_eq!(query(&c, sql, &[&"ended"]).unwrap()[0]["claimed"], "[]");
+        c.execute("INSERT INTO comments (item_id, author, body, at) VALUES (1,'agent','hi','t')", []).unwrap();
+        c.execute("DELETE FROM items WHERE id = 1", []).unwrap();
+        assert!(query(&c, "SELECT * FROM comments", &[]).unwrap().is_empty(), "comments go with their item");
     }
 }

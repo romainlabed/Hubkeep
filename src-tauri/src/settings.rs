@@ -23,6 +23,9 @@ pub struct Settings {
     pub group_folders: Vec<String>,
     pub ignored_folders: Vec<String>,
     pub session_context: bool, // inject the Hubkeep hint into new sessions
+    pub hooks_enabled: bool,   // keep Hubkeep's hooks in ~/.claude/settings.json
+    pub mcp_enabled: bool,     // serve /mcp; the user registers it in Claude Code themselves
+    pub mcp_disabled_tools: Vec<String>, // hidden from tools/list and refused on tools/call
     // Agents & terminal
     pub shell: String,
     pub resume_command: String,
@@ -66,6 +69,9 @@ impl Default for Settings {
             group_folders: vec!["Epitech".into()],
             ignored_folders: vec!["_hub".into(), "Archives".into(), "node_modules".into()],
             session_context: true,
+            hooks_enabled: true,
+            mcp_enabled: false,
+            mcp_disabled_tools: vec!["delete_item".into()], // destructive: the user opts in
             shell: "zsh".into(),
             resume_command: r#"wt.exe -w 0 nt --title "{title}" wsl.exe -d {distro} --cd "{cwd}" -- {shell} -lic "claude --resume {session}""#.into(),
             launch_command: r#"wt.exe -w 0 nt --title "{title}" wsl.exe -d {distro} --cd "{cwd}" -- {shell} -lic "claude \"$(cat '{prompt_file}')\"""#.into(),
