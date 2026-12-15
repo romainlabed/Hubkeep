@@ -1,20 +1,51 @@
-//! Claude API client (raw HTTP: there is no official Rust SDK) with a manual tool-use loop.
-use crate::{db, tools, paths, AppState};
+//! Assistant API client (raw HTTP) with a manual tool-use loop. Conversations are kept in the
+//! Anthropic Messages format; an OpenAI-compatible provider is translated at the HTTP boundary.
+use crate::{db, settings::AiKey, tools, paths, AppState};
 use base64::Engine;
 use serde_json::{json, Value};
 
 const API_URL: &str = "https://api.anthropic.com/v1/messages";
 const API_VERSION: &str = "2026-10-21";
 const KEYRING_SERVICE: &str = "hubkeep";
-const KEYRING_USER: &str = "anthropic_api_key";
+const LEGACY_KEYRING_USER: &str = "anthropic_api_key";
 const MAX_TOOL_ROUNDS: usize = 25;
 
-pub fn key_entry() -> anyhow::Result<keyring::Entry> {
-    Ok(keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER)?)
+/// Credential Manager entry of one named key.
+pub fn key_entry(id: &str) -> anyhow::Result<keyring::Entry> {
+    anyhow::ensure!(!id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'), "invalid key id");
+    Ok(keyring::Entry::new(KEYRING_SERVICE, &format!("ai_key:{id}"))?)
 }
 
-fn api_key() -> anyhow::Result<String> {
-    key_entry()?.get_password().map_err(|_| anyhow::anyhow!("no Claude API key configured (Settings → Assistant)"))
+/// The single key of earlier versions becomes a named "Claude" key, active. The old entry is kept:
+/// it is shared by every install (and a test instance), so deleting it would break an older version.
+pub fn migrate_legacy_key(state: &AppState) {
+    let mut s = state.settings();
+    if !s.ai_keys.is_empty() {
+        return;
+    }
+    let Ok(old) = keyring::Entry::new(KEYRING_SERVICE, LEGACY_KEYRING_USER) else { return };
+    let Ok(secret) = old.get_password() else { return };
+    if key_entry("claude").and_then(|e| Ok(e.set_password(&secret)?)).is_ok() {
+        s.ai_keys.push(AiKey { id: "claude".into(), name: "Claude".into(), provider: "anthropic".into(), ..Default::default() });
+        s.active_ai_key = "claude".into();
+        if s.save(&state.settings_path()).is_ok() {
+            *state.settings.write().unwrap() = s;
+        }
+    }
+}
+
+/// The active key (or the first one) with its secret. Ollama-like providers may have no secret.
+pub fn active_key(state: &AppState) -> anyhow::Result<(AiKey, String)> {
+    let s = state.settings();
+    let key = s.ai_keys.iter().find(|k| k.id == s.active_ai_key).or(s.ai_keys.first()).cloned()
+        .ok_or_else(|| anyhow::anyhow!("no assistant API key configured (Settings → Assistant)"))?;
+    let secret = key_entry(&key.id)?.get_password().unwrap_or_default();
+    anyhow::ensure!(!secret.is_empty() || key.provider == "openai", "the key \"{}\" has no secret saved (Settings → Assistant)", key.name);
+    Ok((key, secret))
+}
+
+pub fn has_active_key(state: &AppState) -> bool {
+    active_key(state).is_ok()
 }
 
 /// Images are stored as file references; the API needs base64. Expand them right before sending.
@@ -49,12 +80,20 @@ fn api_tools() -> Vec<Value> {
         .collect()
 }
 
-/// One Messages API call. Returns the full response JSON.
+/// One Messages API call. Returns the full response JSON, in the Anthropic shape whatever the provider.
 pub async fn call_api(state: &AppState, model: &str, system: &str, messages: &[Value], with_tools: bool) -> anyhow::Result<Value> {
     let s = state.settings();
     let used = db::usage_today(&state.db.lock().unwrap());
     if s.daily_token_cap > 0 && used >= s.daily_token_cap {
         anyhow::bail!("daily token cap reached ({used}/{}) — raise it in Settings → Assistant", s.daily_token_cap);
+    }
+    let (key, secret) = active_key(state)?;
+    let model = if key.model.trim().is_empty() { model } else { key.model.trim() };
+    if key.provider == "openai" {
+        anyhow::ensure!(!key.model.trim().is_empty(), "the key \"{}\" needs a model name (Settings → Assistant)", key.name);
+        let v = call_openai(&key, &secret, model, system, messages, with_tools).await?;
+        db::add_usage(&state.db.lock().unwrap(), v["usage"]["input_tokens"].as_u64().unwrap_or(0), v["usage"]["output_tokens"].as_u64().unwrap_or(0))?;
+        return Ok(v);
     }
     let mut body = json!({
         "model": model,
@@ -70,7 +109,7 @@ pub async fn call_api(state: &AppState, model: &str, system: &str, messages: &[V
     }
     let resp = reqwest::Client::new()
         .post(API_URL)
-        .header("x-api-key", api_key()?)
+        .header("x-api-key", secret)
         .header("anthropic-version", API_VERSION)
         .header("anthropic-beta", "server-side-fallback-2026-07-01")
         .json(&body)
@@ -89,6 +128,86 @@ pub async fn call_api(state: &AppState, model: &str, system: &str, messages: &[V
         anyhow::bail!("Claude declined this request ({})", v["stop_details"]["category"].as_str().unwrap_or("policy"));
     }
     Ok(v)
+}
+
+/// Anthropic-format conversation → OpenAI chat messages.
+fn to_openai_messages(system: &str, messages: &[Value]) -> Vec<Value> {
+    let mut out = vec![json!({"role": "system", "content": system})];
+    for m in messages {
+        let role = m["role"].as_str().unwrap_or("user");
+        let blocks = match &m["content"] {
+            Value::String(s) => vec![json!({"type": "text", "text": s})],
+            Value::Array(a) => a.clone(),
+            _ => vec![],
+        };
+        if role == "assistant" {
+            let text = text_of(&json!(blocks));
+            let calls: Vec<Value> = blocks.iter().filter(|b| b["type"] == "tool_use").map(|b| {
+                json!({"id": b["id"], "type": "function", "function": {"name": b["name"], "arguments": b["input"].to_string()}})
+            }).collect();
+            let mut msg = json!({"role": "assistant", "content": text});
+            if !calls.is_empty() { msg["tool_calls"] = json!(calls); }
+            out.push(msg);
+            continue;
+        }
+        let mut parts = vec![];
+        for b in &blocks {
+            match b["type"].as_str() {
+                Some("tool_result") => {
+                    let content = match &b["content"] {
+                        Value::String(s) => s.clone(),
+                        c => c.as_array().map(|a| a.iter().map(|x| if x["type"] == "text" { x["text"].as_str().unwrap_or("").to_string() } else { "[image]".into() }).collect::<Vec<_>>().join("\n")).unwrap_or_default(),
+                    };
+                    out.push(json!({"role": "tool", "tool_call_id": b["tool_use_id"], "content": content}));
+                }
+                Some("text") => parts.push(json!({"type": "text", "text": b["text"]})),
+                Some("image") if b["source"]["type"] == "base64" => parts.push(json!({"type": "image_url", "image_url": {"url": format!("data:{};base64,{}", b["source"]["media_type"].as_str().unwrap_or("image/png"), b["source"]["data"].as_str().unwrap_or(""))}})),
+                _ => {}
+            }
+        }
+        if !parts.is_empty() {
+            out.push(json!({"role": "user", "content": parts}));
+        }
+    }
+    out
+}
+
+/// OpenAI chat completion choice → Anthropic-shaped response (content blocks, stop_reason, usage).
+fn from_openai_response(v: &Value) -> Value {
+    let msg = &v["choices"][0]["message"];
+    let mut content = vec![];
+    if let Some(t) = msg["content"].as_str().filter(|t| !t.is_empty()) {
+        content.push(json!({"type": "text", "text": t}));
+    }
+    for c in msg["tool_calls"].as_array().into_iter().flatten() {
+        let input: Value = serde_json::from_str(c["function"]["arguments"].as_str().unwrap_or("{}")).unwrap_or(json!({}));
+        content.push(json!({"type": "tool_use", "id": c["id"], "name": c["function"]["name"], "input": input}));
+    }
+    let stop = if content.iter().any(|b| b["type"] == "tool_use") { "tool_use" } else { "end_turn" };
+    json!({"content": content, "stop_reason": stop, "usage": {"input_tokens": v["usage"]["prompt_tokens"], "output_tokens": v["usage"]["completion_tokens"]}})
+}
+
+async fn call_openai(key: &AiKey, secret: &str, model: &str, system: &str, messages: &[Value], with_tools: bool) -> anyhow::Result<Value> {
+    let expanded: Vec<Value> = messages.iter().map(expand_images).collect();
+    let mut body = json!({"model": model, "messages": to_openai_messages(system, &expanded)});
+    if with_tools {
+        body["tools"] = json!(tools::definitions().into_iter().filter(|d| d.3)
+            .map(|(name, description, schema, _)| json!({"type": "function", "function": {"name": name, "description": description, "parameters": schema}}))
+            .collect::<Vec<_>>());
+    }
+    let url = format!("{}/chat/completions", key.base_url.trim().trim_end_matches('/'));
+    let mut req = reqwest::Client::new().post(&url).json(&body).timeout(std::time::Duration::from_secs(600));
+    if !secret.is_empty() {
+        req = req.bearer_auth(secret);
+    }
+    let resp = req.send().await?;
+    let status = resp.status();
+    let v: Value = resp.json().await?;
+    if !status.is_success() {
+        let msg = v["error"]["message"].as_str().or(v["error"].as_str()).unwrap_or("unknown error");
+        anyhow::bail!("{} API {status}: {msg}", key.name);
+    }
+    Ok(from_openai_response(&v))
 }
 
 fn text_of(content: &Value) -> String {
@@ -163,6 +282,26 @@ pub async fn one_shot(state: &AppState, project: Option<(i64, String)>, instruct
     let system = system_prompt(state, project);
     let mut messages = vec![json!({"role": "user", "content": instruction})];
     run_loop(state, &system, &mut messages, |_| {}).await
+}
+
+/// Turn one raw quick capture into a ticket an agent can pick up through MCP.
+pub async fn triage_capture(state: &AppState, item_id: i64) -> anyhow::Result<String> {
+    let instruction = format!(
+        "Triage the quick capture item #{item_id}. Read it with get_item (look at the screenshots too) and call list_projects. Then update it with update_item:\n\
+- project: keep it if the item already has one. Otherwise pick the project the note or the screenshots clearly refer to (name, app, window, file paths, UI). \
+If you are not confident, leave it without a project and keep status \"inbox\".\n\
+- kind (bug, idea, improvement or task), priority, and a short, specific title.\n\
+- body: a clear, self-contained prompt that an AI coding agent can act on (context, what to do, expected result, what the screenshots show). \
+The note was probably dictated: fix transcription errors from context. End the body with a section titled \"Original note\" (in the reply language) quoting the raw note verbatim as a blockquote.\n\
+- status \"todo\" when a project is set.\n\
+If the capture holds several unrelated requests, keep the first in this item and create the others with add_item (same project), each with its own prompt.\n\
+Finally call add_comment on item #{item_id} with author \"assistant\" saying in one sentence that it was triaged automatically. Reply in one line."
+    );
+    let r = one_shot(state, None, instruction).await;
+    let conn = state.db.lock().unwrap();
+    let pid: Option<i64> = conn.query_row("SELECT project_id FROM items WHERE id = ?1", [item_id], |r| r.get(0)).ok().flatten();
+    db::log_event(&conn, None, pid, "triaged", &format!("#{item_id}"))?;
+    r
 }
 
 /// Condense a Claude Code transcript (JSONL) into user/assistant text lines.
@@ -253,6 +392,25 @@ mod tests {
 {"type":"summary","summary":"x"}
 not json"#;
         assert_eq!(transcript_text(jsonl), "user: fix the login bug\nassistant: Looking. [tool Read]\n");
+    }
+
+    #[test]
+    fn translates_openai_round_trip() {
+        let msgs = vec![
+            json!({"role": "user", "content": "hi"}),
+            json!({"role": "assistant", "content": [{"type": "thinking", "thinking": ""}, {"type": "text", "text": "ok"}, {"type": "tool_use", "id": "t1", "name": "list_projects", "input": {}}]}),
+            json!({"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": [{"type": "text", "text": "[]"}]}]}),
+        ];
+        let o = to_openai_messages("sys", &msgs);
+        assert_eq!(o.len(), 4);
+        assert_eq!(o[0]["role"], "system");
+        assert_eq!(o[2]["tool_calls"][0]["function"]["name"], "list_projects");
+        assert_eq!(o[3]["role"], "tool");
+        assert_eq!(o[3]["content"], "[]");
+        let r = from_openai_response(&json!({"choices": [{"message": {"content": null, "tool_calls": [{"id": "c", "function": {"name": "get_item", "arguments": "{\"id\":3}"}}]}}], "usage": {"prompt_tokens": 5, "completion_tokens": 2}}));
+        assert_eq!(r["stop_reason"], "tool_use");
+        assert_eq!(r["content"][0]["input"]["id"], 3);
+        assert_eq!(r["usage"]["input_tokens"], 5);
     }
 
     #[test]

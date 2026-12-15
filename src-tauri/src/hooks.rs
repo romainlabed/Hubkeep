@@ -7,6 +7,21 @@ fn truncate(s: &str, n: usize) -> String {
     if s.chars().count() <= n { s.to_string() } else { format!("{}…", s.chars().take(n).collect::<String>()) }
 }
 
+/// Messages Claude Code injects as a "prompt" (<task-notification>, <agent-message>, …) are not what the user asked.
+fn is_injected(prompt: &str) -> bool {
+    let p = prompt.trim_start();
+    p.starts_with('<') && p[1..].starts_with(|c: char| c.is_ascii_lowercase())
+}
+
+#[test]
+fn spots_injected_prompts() {
+    assert!(is_injected("<task-notification> <task-id>x</task-id>"));
+    assert!(is_injected("  <agent-message from=\"a\">"));
+    assert!(!is_injected("fix the <Select> component"));
+    assert!(!is_injected("< 3 items"));
+    assert!(!is_injected(""));
+}
+
 /// Read the current branch from `.git` (directory or worktree `gitdir:` file), searching upward.
 pub fn git_branch(win_cwd: &str, distro: &str) -> Option<String> {
     let mut dir: Option<PathBuf> = Some(PathBuf::from(win_cwd));
@@ -105,7 +120,11 @@ pub fn handle(state: &Shared, ev: &Value) -> anyhow::Result<String> {
             let ctx = ensure_session(state, ev, sid, false)?;
             let prompt = ev["prompt"].as_str().unwrap_or("");
             let conn = state.db.lock().unwrap();
-            conn.execute("UPDATE sessions SET state = 'working', last_prompt = ?1, last_event_at = ?2 WHERE id = ?3", (truncate(prompt, 500), db::now(), &ctx.sid))?;
+            if is_injected(prompt) {
+                conn.execute("UPDATE sessions SET state = 'working', last_event_at = ?1 WHERE id = ?2", (db::now(), &ctx.sid))?;
+            } else {
+                conn.execute("UPDATE sessions SET state = 'working', last_prompt = ?1, last_event_at = ?2 WHERE id = ?3", (truncate(prompt, 500), db::now(), &ctx.sid))?;
+            }
             db::log_event(&conn, Some(&ctx.sid), Some(ctx.project), "prompt", &truncate(prompt, 300))?;
         }
         "Notification" => {

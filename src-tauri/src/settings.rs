@@ -1,6 +1,20 @@
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
+/// An assistant API key. The secret itself lives in the Windows Credential Manager, never here.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AiKey {
+    pub id: String,
+    pub name: String,
+    pub provider: String, // anthropic | openai (any OpenAI-compatible API: OpenAI, Gemini, Mistral, OpenRouter, Ollama…)
+    pub base_url: String, // openai only
+    pub model: String,    // empty = the Assistant model settings (anthropic only)
+}
+
+const OLD_RESUME: &str = r#"wt.exe -w 0 nt --title "{title}" wsl.exe -d {distro} --cd "{cwd}" -- {shell} -lic "claude --resume {session}""#;
+const OLD_LAUNCH: &str = r#"wt.exe -w 0 nt --title "{title}" wsl.exe -d {distro} --cd "{cwd}" -- {shell} -lic "claude \"$(cat '{prompt_file}')\"""#;
+
 /// Every user-tunable knob. `#[serde(default)]` lets old settings files load after new fields are added.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -16,6 +30,9 @@ pub struct Settings {
     pub autostart: bool,
     pub start_minimized: bool,
     pub capture_shortcut: String,
+    pub capture_screenshot: bool,  // the shortcut first opens the Windows snipping tool, the shot is attached
+    pub capture_keys: Vec<String>, // key combos sent once the capture window is open (e.g. start a dictation tool)
+    pub auto_triage: bool,         // the assistant turns each capture into a clean ticket
     // Server / integration
     pub port: u16,
     pub wsl_distro: String, // empty = default distro
@@ -32,6 +49,8 @@ pub struct Settings {
     pub launch_command: String,
     pub stale_minutes: u32,
     // Assistant
+    pub ai_keys: Vec<AiKey>,
+    pub active_ai_key: String,
     pub model: String,
     pub summary_model: String,
     pub effort: String,
@@ -63,6 +82,9 @@ impl Default for Settings {
             autostart: false,
             start_minimized: false,
             capture_shortcut: "CommandOrControl+Shift+H".into(),
+            capture_screenshot: false,
+            capture_keys: vec![],
+            auto_triage: true,
             port: 47821,
             wsl_distro: String::new(),
             roots: vec![],
@@ -73,9 +95,12 @@ impl Default for Settings {
             mcp_enabled: false,
             mcp_disabled_tools: vec!["delete_item".into()], // destructive: the user opts in
             shell: "zsh".into(),
-            resume_command: r#"wt.exe -w 0 nt --title "{title}" wsl.exe -d {distro} --cd "{cwd}" -- {shell} -lic "claude --resume {session}""#.into(),
-            launch_command: r#"wt.exe -w 0 nt --title "{title}" wsl.exe -d {distro} --cd "{cwd}" -- {shell} -lic "claude \"$(cat '{prompt_file}')\"""#.into(),
+            // --suppressApplicationTitle keeps our title on the tab, so "Resume" can find the tab again
+            resume_command: r#"wt.exe -w 0 nt --title "{title}" --suppressApplicationTitle wsl.exe -d {distro} --cd "{cwd}" -- {shell} -lic "claude --resume {session}""#.into(),
+            launch_command: r#"wt.exe -w 0 nt --title "{title}" --suppressApplicationTitle wsl.exe -d {distro} --cd "{cwd}" -- {shell} -lic "claude \"$(cat '{prompt_file}')\"""#.into(),
             stale_minutes: 30,
+            ai_keys: vec![],
+            active_ai_key: String::new(),
             model: "claude-opus-5-5".into(),
             summary_model: "claude-opus-5-5".into(),
             effort: "medium".into(),
@@ -96,10 +121,15 @@ impl Default for Settings {
 
 impl Settings {
     pub fn load(path: &Path) -> Self {
-        std::fs::read_to_string(path)
+        let mut s: Self = std::fs::read_to_string(path)
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        // untouched old default commands move to the new ones; customized ones are left alone
+        let d = Self::default();
+        if s.resume_command == OLD_RESUME { s.resume_command = d.resume_command; }
+        if s.launch_command == OLD_LAUNCH { s.launch_command = d.launch_command; }
+        s
     }
 
     pub fn save(&self, path: &Path) -> anyhow::Result<()> {
@@ -107,5 +137,23 @@ impl Settings {
         std::fs::write(&tmp, serde_json::to_string_pretty(self)?)?;
         std::fs::rename(tmp, path)?; // atomic replace, never a half-written settings file
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn migrates_only_default_commands() {
+        let dir = std::env::temp_dir().join(format!("hk-settings-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("settings.json");
+        std::fs::write(&p, serde_json::json!({"resume_command": OLD_RESUME, "launch_command": "custom"}).to_string()).unwrap();
+        let s = Settings::load(&p);
+        assert!(s.resume_command.contains("--suppressApplicationTitle"));
+        assert_eq!(s.launch_command, "custom");
+        assert!(s.auto_triage && s.ai_keys.is_empty());
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

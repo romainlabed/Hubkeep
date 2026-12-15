@@ -174,7 +174,7 @@ function ChatWindow({ projectId, setProjectId, big, setBig, onClose }: {
           value={projectId}
           label={t("project")}
           options={[{ value: null, label: <span className="row gap"><Sparkles size={14} /> {t("allProjects")}</span> },
-            ...(projects.data ?? []).map((p) => ({ value: p.id, label: <span className="row gap"><ProjectLogo name={p.name} size={18} /> {p.name}</span> }))]}
+            ...(projects.data ?? []).map((p) => ({ value: p.id, label: <span className="row gap"><ProjectLogo name={p.name} size={18} project={p} /> {p.name}</span> }))]}
           onChange={setProjectId}
         />
       </div>

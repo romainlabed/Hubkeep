@@ -1,12 +1,12 @@
 import { getVersion } from "@tauri-apps/api/app";
 import { openPath, openUrl } from "@tauri-apps/plugin-opener";
 import { check } from "@tauri-apps/plugin-updater";
-import { Bell, Bot, CheckCircle2, Copy, Download, Info, Monitor, Network, Moon, NotebookText, Palette, Plug, RotateCcw, Sun, TerminalSquare, XCircle } from "lucide-react";
+import { Bell, Bot, CheckCircle2, Copy, Download, Eye, EyeOff, GripVertical, Info, KeyRound, Monitor, Network, Moon, NotebookText, Palette, Plug, Plus, RotateCcw, Sun, TerminalSquare, Trash2, X, XCircle, Zap } from "lucide-react";
 import { ReactNode, useEffect, useRef, useState } from "react";
-import { Select, Slider, toast } from "../components/controls";
+import { Select, ShortcutRecorder, Slider, toast } from "../components/controls";
 import { installUpdate } from "../components/UpdateBanner";
 import { ErrorLine, Spinner } from "../components/ui";
-import { api, type Integration, type Settings } from "../lib/api";
+import { api, type AiKey, type Integration, type Settings } from "../lib/api";
 import { compact } from "../lib/format";
 import { useAction } from "../lib/hooks";
 import { useLang } from "../lib/i18n";
@@ -18,6 +18,7 @@ type Txt = { en: string; fr: string };
 const SECTIONS: [string, ReactNode, Txt][] = [
   ["appearance", <Palette size={16} />, L("Appearance", "Apparence")],
   ["general", <Monitor size={16} />, L("General", "Général")],
+  ["capture", <Zap size={16} />, L("Quick capture", "Capture rapide")],
   ["integration", <Plug size={16} />, L("Integration", "Intégration")],
   ["mcp", <Network size={16} />, L("MCP server", "Serveur MCP")],
   ["agents", <TerminalSquare size={16} />, L("Agents & terminal", "Agents et terminal")],
@@ -27,6 +28,8 @@ const SECTIONS: [string, ReactNode, Txt][] = [
   ["updates", <Download size={16} />, L("Updates", "Mises à jour")],
   ["about", <Info size={16} />, L("About", "À propos")],
 ];
+
+const moveTo = <T,>(a: T[], from: number, to: number) => { const b = [...a]; b.splice(to, 0, ...b.splice(from, 1)); return b; };
 
 const ACCENTS = ["#7c5cff", "#3b82f6", "#0ea5a4", "#16a34a", "#e11d74", "#f97316"];
 const MODELS = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2"];
@@ -81,6 +84,7 @@ export function SettingsPage({ settings, onChange, tab }: { settings: Settings; 
     ), help);
   const select = (k: keyof Settings, label: Txt, options: [string, Txt][], help?: Txt) =>
     field(label, <Select value={s[k] as string} label={tr(label)} options={options.map(([v, l]) => ({ value: v, label: tr(l) }))} onChange={(v) => set(k, v as never)} />, help);
+  const recLabels = { assign: tr(L("Assign a shortcut", "Assigner un raccourci")), press: tr(L("Press the keys… (Esc to cancel)", "Appuie sur les touches… (Échap pour annuler)")), win: tr(L("Add the Windows key (Windows keeps some Win combos for itself)", "Ajouter la touche Windows (Windows garde certains combos Win pour lui)")) };
   const list = (k: "roots" | "group_folders" | "ignored_folders", label: Txt, help?: Txt) =>
     field(label, <textarea className="mono" rows={3} value={s[k].join("\n")} onChange={(e) => set(k, e.target.value.split("\n").map((x) => x.trim()).filter(Boolean))} />, help);
 
@@ -123,7 +127,41 @@ export function SettingsPage({ settings, onChange, tab }: { settings: Settings; 
             {toggle("autostart", L("Start with Windows", "Lancer au démarrage de Windows"), L("Hubkeep must run to receive agent events.", "Hubkeep doit tourner pour recevoir les événements des agents."))}
             {toggle("start_minimized", L("Start minimized to the tray", "Démarrer réduit dans la zone de notification"))}
             {toggle("close_to_tray", L("Closing the window keeps Hubkeep in the tray", "Fermer la fenêtre garde Hubkeep dans la zone de notification"))}
-            {text("capture_shortcut", L("Quick capture shortcut", "Raccourci de capture rapide"), L("Global, e.g. CommandOrControl+Shift+H. Take a screenshot with Win+Shift+S, press the shortcut, paste.", "Global, ex. CommandOrControl+Shift+H. Fais une capture avec Win+Maj+S, appuie sur le raccourci, colle."), true)}
+          </>
+        )}
+
+        {section === "capture" && (
+          <>
+            <h2>{tr(L("Quick capture", "Capture rapide"))}</h2>
+            {field(L("Quick capture shortcut", "Raccourci de capture rapide"), (
+              <span className="row gap">
+                <ShortcutRecorder value={s.capture_shortcut} onChange={(v) => set("capture_shortcut", v)} lang={lang} requireModifier labels={recLabels} />
+                {s.capture_shortcut && <button className="icon-btn" onClick={() => set("capture_shortcut", "")} aria-label={tr(L("Clear", "Effacer"))}><X size={14} /></button>}
+              </span>
+            ), L("Works everywhere in Windows. Click the button, then press the keys.", "Fonctionne partout dans Windows. Clique sur le bouton, puis appuie sur les touches."))}
+            {toggle("capture_screenshot", L("Take a screenshot first", "Prendre d'abord une capture d'écran"), L("The shortcut opens the Windows snipping tool; the shot is attached to the capture. Escape skips it.", "Le raccourci ouvre l'outil Capture d'écran de Windows ; la capture est jointe. Échap pour s'en passer."))}
+            {field(L("Then press these keys", "Puis appuyer sur ces touches"), (
+              <div className="key-list">
+                {s.capture_keys.map((k, i) => (
+                  <span key={i} className="key-row" draggable={s.capture_keys.length > 1} onDragStart={(e) => e.dataTransfer.setData("text/key", String(i))}
+                    onDragOver={(e) => e.preventDefault()} onDrop={(e) => { const from = Number(e.dataTransfer.getData("text/key") || NaN); if (!Number.isNaN(from)) set("capture_keys", moveTo(s.capture_keys, from, i)); }}>
+                    {s.capture_keys.length > 1 && (
+                      <button className="grip" title={tr(L("Drag, or use the arrow keys, to reorder", "Glisse, ou utilise les flèches, pour réordonner"))} aria-label={tr(L("Reorder", "Réordonner"))}
+                        onKeyDown={(e) => {
+                          const to = e.key === "ArrowUp" ? i - 1 : e.key === "ArrowDown" ? i + 1 : -1;
+                          if (to < 0 || to >= s.capture_keys.length) return;
+                          e.preventDefault();
+                          set("capture_keys", moveTo(s.capture_keys, i, to));
+                        }}><GripVertical size={14} /></button>
+                    )}
+                    <ShortcutRecorder value={k} onChange={(v) => set("capture_keys", s.capture_keys.map((x, j) => (j === i ? v : x)))} lang={lang} labels={recLabels} />
+                    <button className="icon-btn" onClick={() => set("capture_keys", s.capture_keys.filter((_, j) => j !== i))} aria-label={tr(L("Remove", "Retirer"))}><X size={14} /></button>
+                  </span>
+                ))}
+                <button className="btn small ghost" onClick={() => set("capture_keys", [...s.capture_keys, ""])}><Plus size={14} /> {tr(L("Add a key combo", "Ajouter un combo de touches"))}</button>
+              </div>
+            ), L("Sent in order once the capture window is open, e.g. Win+H to start Windows voice typing.", "Envoyés dans l'ordre une fois la fenêtre de capture ouverte, ex. Win+H pour lancer la saisie vocale de Windows."))}
+            {toggle("auto_triage", L("Let the assistant triage each capture", "Faire trier chaque capture par l'assistant"), L("Picks the project, the kind and a title, and rewrites the note as a prompt an agent can take over through MCP. Your original note is kept. Needs an API key.", "Choisit le projet, le type et un titre, et réécrit la note en prompt qu'un agent peut reprendre via le MCP. Ta note d'origine est gardée. Nécessite une clé API."))}
           </>
         )}
 
@@ -262,6 +300,7 @@ const MCP_TOOL_INFO: Record<string, [write: boolean, label: Txt]> = {
   delete_item: [true, L("Delete tickets permanently (off by default)", "Supprimer définitivement des tickets (désactivé par défaut)")],
   update_project: [true, L("Edit a project's name, description, status, links", "Modifier le nom, la description, le statut et les liens d'un projet")],
   register_project: [true, L("Register a new project", "Enregistrer un nouveau projet")],
+  set_project_logo: [true, L("Set a project's logo (from its repository) or color", "Définir le logo d'un projet (depuis son dépôt) ou sa couleur")],
 };
 
 function McpSection({ s, set, tr, toggle }: Common) {
@@ -323,16 +362,102 @@ function McpSection({ s, set, tr, toggle }: Common) {
   );
 }
 
+// OpenAI-compatible providers differ only by their base URL
+const PROVIDERS: { id: string; provider: AiKey["provider"]; label: string; url: string; placeholder: string }[] = [
+  { id: "anthropic", provider: "anthropic", label: "Anthropic (Claude)", url: "", placeholder: "sk-ant-…" },
+  { id: "openai", provider: "openai", label: "OpenAI", url: "https://api.openai.com/v1", placeholder: "sk-…" },
+  { id: "gemini", provider: "openai", label: "Google Gemini", url: "https://generativelanguage.googleapis.com/v1beta/openai", placeholder: "AIza…" },
+  { id: "mistral", provider: "openai", label: "Mistral", url: "https://api.mistral.ai/v1", placeholder: "" },
+  { id: "openrouter", provider: "openai", label: "OpenRouter", url: "https://openrouter.ai/api/v1", placeholder: "sk-or-…" },
+  { id: "ollama", provider: "openai", label: "Ollama", url: "http://localhost:11434/v1", placeholder: "" },
+  { id: "custom", provider: "openai", label: "OpenAI-compatible", url: "", placeholder: "" },
+];
+const providerOf = (k: AiKey) => PROVIDERS.find((p) => p.provider === k.provider && (k.provider === "anthropic" || p.url === k.base_url)) ?? PROVIDERS[PROVIDERS.length - 1];
+
+function KeyCard({ k, active, onActivate, onDelete, tr }: { k: AiKey; active: boolean; onActivate: () => void; onDelete: () => void; tr: (x: Txt) => string }) {
+  const [secret, setSecret] = useState<string | null>(null); // shown only on demand
+  const [replace, setReplace] = useState("");
+  const a = useAction();
+  const p = providerOf(k);
+  return (
+    <div className={`ai-key ${active ? "active" : ""}`}>
+      <div className="ai-key-head">
+        <KeyRound size={16} />
+        <strong>{k.name}</strong>
+        <span className="badge">{p.label}</span>
+        {k.model && <span className="muted small mono">{k.model}</span>}
+        <span className="grow" />
+        {active ? <span className="badge ok-badge"><CheckCircle2 size={12} /> {tr(L("Active", "Active"))}</span> : <button className="btn small ghost" onClick={onActivate}>{tr(L("Use this key", "Utiliser cette clé"))}</button>}
+        <button className="icon-btn danger" onClick={() => confirm(tr(L(`Delete the key "${k.name}"?`, `Supprimer la clé « ${k.name} » ?`))) && onDelete()} aria-label={tr(L("Delete", "Supprimer"))}><Trash2 size={14} /></button>
+      </div>
+      {k.provider === "openai" && <div className="muted small mono">{k.base_url}</div>}
+      <div className="row gap">
+        <code className="ai-key-secret">{secret ?? "••••••••••••••••"}</code>
+        <button className="icon-btn" onClick={() => (secret !== null ? setSecret(null) : a.run(async () => setSecret((await api.revealAiKey(k.id)) ?? tr(L("(none)", "(aucune)")))))} aria-label={tr(L("Show the key", "Afficher la clé"))}>
+          {secret !== null ? <EyeOff size={14} /> : <Eye size={14} />}
+        </button>
+        <span className="grow" />
+        <input type="password" placeholder={tr(L("Replace the key…", "Remplacer la clé…"))} value={replace} onChange={(e) => setReplace(e.target.value)} />
+        <button className="btn small" disabled={!replace.trim()} onClick={() => a.run(async () => { await api.setAiKeySecret(k.id, replace); setReplace(""); setSecret(null); toast(tr(L("Key replaced", "Clé remplacée"))); })}>{tr(L("Save", "Enregistrer"))}</button>
+      </div>
+      <ErrorLine error={a.error} />
+    </div>
+  );
+}
+
+function AiKeys({ s, set, tr }: Common) {
+  const [draft, setDraft] = useState({ name: "", preset: "anthropic", url: "", model: "", secret: "" });
+  const a = useAction();
+  const preset = PROVIDERS.find((p) => p.id === draft.preset)!;
+  const active = s.ai_keys.find((k) => k.id === s.active_ai_key) ?? s.ai_keys[0];
+  const add = () => a.run(async () => {
+    const key: AiKey = { id: crypto.randomUUID(), name: draft.name.trim() || preset.label, provider: preset.provider, base_url: preset.provider === "openai" ? (draft.url.trim() || preset.url) : "", model: draft.model.trim() };
+    if (key.provider === "openai" && !key.base_url) throw tr(L("Give the API base URL.", "Indique l'URL de base de l'API."));
+    if (key.provider === "openai" && !key.model) throw tr(L("Give the model name.", "Indique le nom du modèle."));
+    if (draft.secret.trim()) await api.setAiKeySecret(key.id, draft.secret);
+    else if (key.provider === "anthropic") throw tr(L("Paste the API key.", "Colle la clé API."));
+    set("ai_keys", [...s.ai_keys, key]);
+    setDraft({ name: "", preset: draft.preset, url: "", model: "", secret: "" });
+  });
+  return (
+    <>
+      <h3>{tr(L("API keys", "Clés API"))}</h3>
+      <p className="muted small">{tr(L("Stored in the Windows Credential Manager, never in plain text. The active key runs the assistant, triage, summaries and recaps.", "Stockées dans le Gestionnaire d'identifiants Windows, jamais en clair. La clé active sert à l'assistant, au tri, aux résumés et aux récaps."))}</p>
+      <div className="ai-keys">
+        {s.ai_keys.map((k) => (
+          <KeyCard key={k.id} k={k} active={k.id === active?.id} tr={tr} onActivate={() => set("active_ai_key", k.id)}
+            onDelete={() => { api.deleteAiKeySecret(k.id); set("ai_keys", s.ai_keys.filter((x) => x.id !== k.id)); }} />
+        ))}
+        {s.ai_keys.length === 0 && <p className="muted">{tr(L("No key yet: the assistant is off.", "Aucune clé : l'assistant est désactivé."))}</p>}
+      </div>
+      <div className="panel ai-key-add">
+        <div className="row gap">
+          <Select value={draft.preset} label={tr(L("Provider", "Fournisseur"))} options={PROVIDERS.map((p) => ({ value: p.id, label: p.label }))} onChange={(v) => setDraft({ ...draft, preset: v })} />
+          <input placeholder={tr(L("Name (e.g. Personal Claude)", "Nom (ex. Claude perso)"))} value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
+        </div>
+        {preset.provider === "openai" && (
+          <div className="row gap">
+            <input className="mono grow" placeholder={preset.url || "https://…/v1"} value={draft.url} onChange={(e) => setDraft({ ...draft, url: e.target.value })} aria-label="base URL" />
+            <input className="mono" placeholder={tr(L("Model (required)", "Modèle (obligatoire)"))} value={draft.model} onChange={(e) => setDraft({ ...draft, model: e.target.value })} />
+          </div>
+        )}
+        <div className="row gap">
+          <input type="password" className="grow" placeholder={preset.placeholder || tr(L("API key (optional for a local server)", "Clé API (facultative pour un serveur local)"))} value={draft.secret} onChange={(e) => setDraft({ ...draft, secret: e.target.value })} />
+          <button className="btn primary" onClick={add}><Plus size={14} /> {tr(L("Add the key", "Ajouter la clé"))}</button>
+        </div>
+        <ErrorLine error={a.error} />
+      </div>
+    </>
+  );
+}
+
 function AssistantSection({ s, set, tr, field, slide, toggle }: Common) {
   const lang = useLang();
-  const [hasKey, setHasKey] = useState(false);
-  const [key, setKey] = useState("");
   const [usage, setUsage] = useState<{ day: string; input_tokens: number; output_tokens: number }[]>([]);
-  const a = useAction();
   useEffect(() => {
-    api.hasApiKey().then(setHasKey);
     api.usage().then(setUsage);
   }, []);
+  const anthropic = (s.ai_keys.find((k) => k.id === s.active_ai_key) ?? s.ai_keys[0])?.provider !== "openai";
   // keep a model typed in an older version selectable
   const modelSelect = (k: "model" | "summary_model") => (
     <Select value={s[k]} options={[...new Set([...MODELS, s[k]])].map((m) => ({ value: m, label: <span className="mono">{m}</span> }))} onChange={(v) => set(k, v)} />
@@ -343,17 +468,10 @@ function AssistantSection({ s, set, tr, field, slide, toggle }: Common) {
   return (
     <>
       <h2>{tr(L("Assistant", "Assistant"))}</h2>
-      {field!(L("Claude API key", "Clé API Claude"), (
-        <div className="row gap">
-          {hasKey ? <span className="badge ok-badge"><CheckCircle2 size={12} /> {tr(L("Saved in Windows Credential Manager", "Enregistrée dans le Gestionnaire d'identifiants Windows"))}</span> : null}
-          <input type="password" placeholder="sk-ant-…" value={key} onChange={(e) => setKey(e.target.value)} />
-          <button className="btn primary" disabled={!key.trim()} onClick={() => a.run(async () => { await api.setApiKey(key); setKey(""); setHasKey(true); })}>{tr(L("Save", "Enregistrer"))}</button>
-          {hasKey && <button className="btn ghost danger" onClick={() => a.run(async () => { await api.deleteApiKey(); setHasKey(false); })}>{tr(L("Remove", "Retirer"))}</button>}
-        </div>
-      ), L("Create one at platform.claude.com → API keys. Never stored in plain text.", "À créer sur platform.claude.com → API keys. Jamais stockée en clair."))}
-      <ErrorLine error={a.error} />
-      {field!(L("Assistant model", "Modèle de l'assistant"), modelSelect("model"))}
-      {field!(L("Model for summaries and recaps", "Modèle des résumés et récaps"), modelSelect("summary_model"))}
+      <AiKeys s={s} set={set} tr={tr} toggle={toggle} />
+      <h3>{tr(L("Behavior", "Comportement"))}</h3>
+      {anthropic && field!(L("Assistant model", "Modèle de l'assistant"), modelSelect("model"), L("Claude keys without their own model use these.", "Les clés Claude sans modèle propre utilisent ceux-ci."))}
+      {anthropic && field!(L("Model for summaries and recaps", "Modèle des résumés et récaps"), modelSelect("summary_model"))}
       {field!(L("Effort", "Effort"), (
         <Select value={s.effort} label="effort" options={["low", "medium", "high", "xhigh", "max"].map((v) => ({ value: v, label: v }))} onChange={(v) => set("effort", v)} />
       ), L("Higher effort thinks more and costs more.", "Plus d'effort réfléchit davantage et coûte plus."))}

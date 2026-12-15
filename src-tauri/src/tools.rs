@@ -3,7 +3,7 @@ use crate::{db, AppState};
 use serde_json::{json, Value};
 
 pub const KINDS: &[&str] = &["idea", "bug", "improvement", "task", "note"];
-pub const STATUSES: &[&str] = &["inbox", "todo", "doing", "done", "wontfix"];
+pub const STATUSES: &[&str] = &["inbox", "todo", "doing", "review", "done", "wontfix"];
 pub const PRIORITIES: &[&str] = &["low", "medium", "high"];
 pub const PROJECT_STATUSES: &[&str] = &["active", "paused", "archived"];
 pub const SESSION_STATES: &[&str] = &["active", "working", "waiting", "idle", "ended"];
@@ -69,7 +69,7 @@ pub fn definitions() -> Vec<(&'static str, &'static str, Value, bool)> {
                 "labels": labels_schema(),
                 "due_date": due_schema()
             }, "required": ["project", "kind", "title"]}), true),
-        ("update_item", "Update a backlog item: status, priority, kind, title, body (markdown), labels (replaces the whole list), due date, or move it to another project.",
+        ("update_item", "Update a backlog item: status (when you finish a ticket, set it to 'review' so the developer validates it; only they move it to 'done'), priority, kind, title, body (markdown), labels (replaces the whole list), due date, or move it to another project.",
             json!({"type": "object", "properties": {
                 "id": {"type": "integer"},
                 "status": {"type": "string", "enum": STATUSES},
@@ -145,6 +145,13 @@ pub fn definitions() -> Vec<(&'static str, &'static str, Value, bool)> {
                 "repo_url": {"type": "string"},
                 "lidspace_url": {"type": "string"}
             }, "required": ["project"]}), true),
+        ("set_project_logo", "Set how a project looks in Hubkeep. If the repository has a logo (favicon, app icon in src-tauri/icons, public/, assets/…), send its path. \
+Otherwise send only a color: the project's main brand/theme color (from its CSS, icon or design system), used behind the project's initial letter. Do not draw a logo. Empty string = remove.",
+            json!({"type": "object", "properties": {
+                "project": project_ref(),
+                "path": {"type": "string", "description": "Image file in the repository (WSL or Windows path): png, jpg, webp, svg or ico, 2 MB max"},
+                "color": {"type": "string", "description": "Hex color #rrggbb"}
+            }, "required": ["project"]}), true),
         ("list_recaps", "Read the latest daily/weekly recaps Hubkeep wrote about all projects (markdown), newest first.",
             json!({"type": "object", "properties": {
                 "period": {"type": "string", "description": "e.g. daily or weekly"},
@@ -195,6 +202,50 @@ fn attachments_blocks(state: &AppState, item_id: i64, out: &mut Vec<Block>, budg
         }
     }
     Ok(())
+}
+
+const MAX_LOGO: usize = 2 * 1024 * 1024;
+
+/// Image extension of a logo, checked against the file's content, not only its name.
+pub fn logo_ext(name: &str, bytes: &[u8]) -> anyhow::Result<&'static str> {
+    anyhow::ensure!(bytes.len() <= MAX_LOGO, "logo larger than 2 MB");
+    let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    let head = &bytes[..bytes.len().min(512)];
+    let ok = match ext.as_str() {
+        "png" => head.starts_with(b"\x89PNG"),
+        "jpg" | "jpeg" => head.starts_with(&[0xFF, 0xD8]),
+        "webp" => head.len() >= 12 && &head[..4] == b"RIFF" && &head[8..12] == b"WEBP",
+        "ico" => head.starts_with(&[0, 0, 1, 0]),
+        "svg" => String::from_utf8_lossy(head).contains("<svg") || String::from_utf8_lossy(bytes).contains("<svg"),
+        _ => anyhow::bail!("unsupported logo format '{ext}', expected png, jpg, webp, svg or ico"),
+    };
+    anyhow::ensure!(ok, "the file is not a valid {ext} image");
+    Ok(match ext.as_str() { "jpeg" => "jpg", "png" => "png", "jpg" => "jpg", "webp" => "webp", "ico" => "ico", _ => "svg" })
+}
+
+/// Store (or remove, with None) a project's logo under <data_dir>/logos.
+pub fn store_logo(state: &AppState, pid: i64, logo: Option<(&str, &[u8])>) -> anyhow::Result<()> {
+    let old: Option<String> = state.db.lock().unwrap().query_row("SELECT logo_path FROM projects WHERE id = ?1", [pid], |r| r.get(0))?;
+    let new_path = match logo {
+        Some((name, bytes)) => {
+            let ext = logo_ext(name, bytes)?;
+            let dir = state.data_dir.join("logos");
+            std::fs::create_dir_all(&dir)?;
+            let p = dir.join(format!("{pid}-{}.{ext}", chrono::Utc::now().timestamp_millis()));
+            std::fs::write(&p, bytes)?;
+            Some(p.to_string_lossy().to_string())
+        }
+        None => None,
+    };
+    state.db.lock().unwrap().execute("UPDATE projects SET logo_path = ?1 WHERE id = ?2", (&new_path, pid))?;
+    if let Some(o) = old {
+        let _ = std::fs::remove_file(o);
+    }
+    Ok(())
+}
+
+pub fn valid_color(c: &str) -> bool {
+    c.len() == 7 && c.starts_with('#') && c[1..].chars().all(|x| x.is_ascii_hexdigit())
 }
 
 fn pretty(v: &Value) -> String {
@@ -262,7 +313,8 @@ pub fn call(state: &AppState, name: &str, args: &Value) -> anyhow::Result<Vec<Bl
             check_enum(str_arg(args, "priority"), PRIORITIES, "priority")?;
             check_enum(str_arg(args, "kind"), KINDS, "kind")?;
             let conn = state.db.lock().unwrap();
-            let exists: Option<i64> = conn.query_row("SELECT project_id FROM items WHERE id = ?1", [id], |r| r.get(0)).ok();
+            // project_id is NULL for global inbox notes: the outer Option says whether the item exists
+            let exists: Option<Option<i64>> = conn.query_row("SELECT project_id FROM items WHERE id = ?1", [id], |r| r.get(0)).ok();
             let pid = exists.ok_or_else(|| anyhow::anyhow!("unknown item #{id}"))?;
             for field in ["status", "priority", "kind", "title"] {
                 if let Some(v) = str_arg(args, field) {
@@ -280,11 +332,11 @@ pub fn call(state: &AppState, name: &str, args: &Value) -> anyhow::Result<Vec<Bl
             }
             let mut target = pid;
             if let Some(p) = args.get("project").filter(|v| !v.is_null()) {
-                target = db::find_project(&conn, p)?;
+                target = Some(db::find_project(&conn, p)?);
                 conn.execute("UPDATE items SET project_id = ?1 WHERE id = ?2", (target, id))?;
             }
             conn.execute("UPDATE items SET updated_at = ?1 WHERE id = ?2", (db::now(), id))?;
-            db::log_event(&conn, None, Some(target), "item_updated", &format!("#{id} {}", str_arg(args, "status").unwrap_or("")))?;
+            db::log_event(&conn, None, target, "item_updated", &format!("#{id} {}", str_arg(args, "status").unwrap_or("")))?;
             drop(conn);
             changed();
             Ok(vec![Block::Text(format!("updated item #{id}"))])
@@ -492,6 +544,33 @@ pub fn call(state: &AppState, name: &str, args: &Value) -> anyhow::Result<Vec<Bl
             changed();
             Ok(vec![Block::Text(format!("project #{id} updated"))])
         }
+        "set_project_logo" => {
+            let pid = db::find_project(&state.db.lock().unwrap(), args.get("project").unwrap_or(&Value::Null))?;
+            let path = args.get("path").and_then(|v| v.as_str()).map(str::trim);
+            let color = args.get("color").and_then(|v| v.as_str()).map(str::trim);
+            anyhow::ensure!(path.is_some() || color.is_some(), "give a path or a color");
+            if let Some(c) = color {
+                anyhow::ensure!(c.is_empty() || valid_color(c), "invalid color '{c}', expected #rrggbb");
+            }
+            match path {
+                Some("") => store_logo(state, pid, None)?,
+                Some(p) => {
+                    let file = if p.starts_with('/') { state.win_path(p) } else { p.to_string() };
+                    let meta = std::fs::metadata(&file).map_err(|e| anyhow::anyhow!("cannot read {p}: {e}"))?;
+                    anyhow::ensure!(meta.is_file() && meta.len() as usize <= MAX_LOGO, "{p} is not a file of 2 MB or less");
+                    store_logo(state, pid, Some((p, &std::fs::read(&file)?)))?;
+                }
+                None => {}
+            }
+            let conn = state.db.lock().unwrap();
+            if let Some(c) = color {
+                conn.execute("UPDATE projects SET color = ?1 WHERE id = ?2", (Some(c).filter(|c| !c.is_empty()), pid))?;
+            }
+            db::log_event(&conn, None, Some(pid), "project_updated", "logo")?;
+            drop(conn);
+            changed();
+            Ok(vec![Block::Text(format!("project #{pid} logo updated"))])
+        }
         "list_recaps" => {
             let conn = state.db.lock().unwrap();
             let period = str_arg(args, "period");
@@ -531,5 +610,15 @@ mod tests {
         assert_eq!(super::due_arg(&json!({"due_date": "2026-12-31"})).unwrap(), Some(Some("2026-12-31".into())));
         assert_eq!(super::due_arg(&json!({"due_date": ""})).unwrap(), Some(None));
         assert!(super::due_arg(&json!({"due_date": "31/12"})).is_err());
+    }
+
+    #[test]
+    fn checks_logos_and_colors() {
+        assert_eq!(super::logo_ext("a/icon.PNG", b"\x89PNG\r\n").unwrap(), "png");
+        assert_eq!(super::logo_ext("logo.svg", b"<?xml?><svg xmlns='x'/>").unwrap(), "svg");
+        assert!(super::logo_ext("fake.png", b"<svg/>").is_err());
+        assert!(super::logo_ext("x.exe", b"MZ").is_err());
+        assert!(super::logo_ext("big.png", &vec![0u8; 3 * 1024 * 1024]).is_err());
+        assert!(super::valid_color("#7c5cFF") && !super::valid_color("red") && !super::valid_color("#12345"));
     }
 }

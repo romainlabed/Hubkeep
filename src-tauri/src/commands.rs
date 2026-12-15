@@ -85,7 +85,7 @@ pub fn dashboard(state: State<Shared>) -> R<Value> {
         WHERE e.kind NOT IN ('prompt','stop') ORDER BY e.id DESC LIMIT 30", &[]).map_err(e)?;
     let stats = db::query_one(&conn, "SELECT
         (SELECT count(*) FROM projects WHERE status = 'active') AS projects,
-        (SELECT count(*) FROM items WHERE status IN ('todo','doing')) AS open_items,
+        (SELECT count(*) FROM items WHERE status IN ('todo','doing','review')) AS open_items,
         (SELECT count(*) FROM items WHERE status = 'inbox') AS inbox,
         (SELECT count(*) FROM items WHERE status = 'done' AND updated_at >= date('now','-7 day')) AS done_week", &[]).map_err(e)?;
     let recap = db::query_one(&conn, "SELECT * FROM recaps ORDER BY id DESC LIMIT 1", &[]).map_err(e)?;
@@ -99,8 +99,9 @@ pub fn dashboard(state: State<Shared>) -> R<Value> {
         (SELECT count(*) FROM items WHERE status = 'inbox') AS inbox,
         (SELECT count(*) FROM items WHERE status = 'todo') AS todo,
         (SELECT count(*) FROM items WHERE status = 'doing') AS doing,
+        (SELECT count(*) FROM items WHERE status = 'review') AS review,
         (SELECT count(*) FROM items WHERE status = 'done') AS done", &[]).map_err(e)?;
-    let top = db::query(&conn, "SELECT p.id, p.name, count(*) AS sessions FROM sessions s JOIN projects p ON p.id = s.project_id
+    let top = db::query(&conn, "SELECT p.id, p.name, p.color, p.logo_path, count(*) AS sessions FROM sessions s JOIN projects p ON p.id = s.project_id
         WHERE s.started_at >= datetime('now','-7 day') GROUP BY p.id ORDER BY sessions DESC LIMIT 5", &[]).map_err(e)?;
     Ok(json!({"sessions": sessions, "recent": recent, "events": events, "stats": stats, "recap": recap, "daily": daily, "backlog": backlog, "top": top, "server_error": *state.server_error.read().unwrap()}))
 }
@@ -110,7 +111,7 @@ pub fn list_projects(state: State<Shared>) -> R<Vec<Value>> {
     let rows = {
         let conn = state.db.lock().unwrap();
         db::query(&conn, "SELECT p.*,
-            (SELECT count(*) FROM items i WHERE i.project_id = p.id AND i.status IN ('todo','doing')) AS open_items,
+            (SELECT count(*) FROM items i WHERE i.project_id = p.id AND i.status IN ('todo','doing','review')) AS open_items,
             (SELECT count(*) FROM items i WHERE i.project_id = p.id AND i.status = 'inbox') AS inbox,
             (SELECT count(*) FROM sessions s WHERE s.project_id = p.id AND s.state != 'ended') AS active_sessions,
             (SELECT count(*) FROM sessions s WHERE s.project_id = p.id) AS total_sessions
@@ -124,7 +125,7 @@ pub fn get_project(state: State<Shared>, id: i64) -> R<Value> {
     let (project, sessions, events) = {
         let conn = state.db.lock().unwrap();
         let project = db::query(&conn, "SELECT p.*,
-            (SELECT count(*) FROM items i WHERE i.project_id = p.id AND i.status IN ('todo','doing')) AS open_items,
+            (SELECT count(*) FROM items i WHERE i.project_id = p.id AND i.status IN ('todo','doing','review')) AS open_items,
             (SELECT count(*) FROM items i WHERE i.project_id = p.id AND i.status = 'inbox') AS inbox
             FROM projects p WHERE p.id = ?1", &[&id]).map_err(e)?;
         let sessions = db::query(&conn, "SELECT * FROM sessions WHERE project_id = ?1 ORDER BY started_at DESC", &[&id]).map_err(e)?;
@@ -151,11 +152,15 @@ pub fn create_project(state: State<Shared>, name: String, path: String) -> R<i64
 #[tauri::command]
 pub fn update_project(state: State<Shared>, id: i64, patch: Value) -> R<()> {
     let conn = state.db.lock().unwrap();
-    for field in ["name", "repo_url", "lidspace_url", "description", "status"] {
+    for field in ["name", "repo_url", "lidspace_url", "description", "status", "color"] {
         if let Some(v) = patch.get(field) {
-            let v = v.as_str().map(str::trim);
+            // an empty color goes back to the color derived from the name
+            let v = v.as_str().map(str::trim).filter(|s| field != "color" || !s.is_empty());
             if field == "status" && !matches!(v, Some("active" | "paused" | "archived")) {
                 return Err("invalid status".into());
+            }
+            if field == "color" && v.is_some_and(|c| !tools::valid_color(c)) {
+                return Err("invalid color, expected #rrggbb".into());
             }
             conn.execute(&format!("UPDATE projects SET {field} = ?1 WHERE id = ?2"), (v, id)).map_err(e)?;
         }
@@ -169,7 +174,8 @@ pub fn update_project(state: State<Shared>, id: i64, patch: Value) -> R<()> {
 pub fn delete_project(state: State<Shared>, id: i64) -> R<()> {
     let files = {
         let conn = state.db.lock().unwrap();
-        let files = db::query(&conn, "SELECT a.path FROM attachments a JOIN items i ON i.id = a.item_id WHERE i.project_id = ?1", &[&id]).map_err(e)?;
+        let files = db::query(&conn, "SELECT a.path FROM attachments a JOIN items i ON i.id = a.item_id WHERE i.project_id = ?1
+            UNION ALL SELECT logo_path FROM projects WHERE id = ?1 AND logo_path IS NOT NULL", &[&id]).map_err(e)?;
         conn.execute("DELETE FROM events WHERE project_id = ?1", [id]).map_err(e)?;
         conn.execute("DELETE FROM projects WHERE id = ?1", [id]).map_err(e)?;
         files
@@ -253,6 +259,32 @@ pub fn read_attachment(state: State<Shared>, id: i64) -> R<String> {
     Ok(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
 }
 
+/// The project's logo as a data URL, or None (the UI then shows its letter).
+#[tauri::command]
+pub fn project_logo(state: State<Shared>, id: i64) -> R<Option<String>> {
+    let path: Option<String> = state.db.lock().unwrap().query_row("SELECT logo_path FROM projects WHERE id = ?1", [id], |r| r.get(0)).map_err(e)?;
+    let Some(path) = path else { return Ok(None) };
+    let Ok(bytes) = std::fs::read(&path) else { return Ok(None) };
+    let mime = match path.rsplit('.').next().unwrap_or("") {
+        "png" => "image/png", "jpg" => "image/jpeg", "webp" => "image/webp", "ico" => "image/x-icon", _ => "image/svg+xml",
+    };
+    Ok(Some(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes))))
+}
+
+/// Logo picked or dropped in the UI; None removes it.
+#[tauri::command]
+pub fn set_project_logo(state: State<Shared>, id: i64, file: Option<Upload>) -> R<()> {
+    match file {
+        Some(f) => {
+            let bytes = base64::engine::general_purpose::STANDARD.decode(&f.data).map_err(e)?;
+            tools::store_logo(&state, id, Some((&f.name, &bytes))).map_err(e)?;
+        }
+        None => tools::store_logo(&state, id, None).map_err(e)?,
+    }
+    state.emit_changed();
+    Ok(())
+}
+
 fn project_dir(state: &Shared, id: i64) -> Result<std::path::PathBuf, String> {
     let path: String = state.db.lock().unwrap().query_row("SELECT path FROM projects WHERE id = ?1", [id], |r| r.get(0)).map_err(e)?;
     std::fs::canonicalize(state.win_path(&path)).map_err(e)
@@ -317,11 +349,21 @@ pub fn capture(state: State<Shared>, project_id: Option<i64>, note: String, file
         save_attachment(&state, id, &f.name, &f.mime, &f.data)?;
     }
     state.emit_changed();
+    // the raw capture is already saved: triage runs in the background and can only improve it
+    if state.settings().auto_triage && assistant::has_active_key(&state) {
+        let s = state.inner().clone();
+        tauri::async_runtime::spawn(async move {
+            if let Err(err) = assistant::triage_capture(&s, id).await {
+                let _ = db::log_event(&s.db.lock().unwrap(), None, None, "triage_failed", &format!("#{id} {err}"));
+            }
+            s.emit_changed();
+        });
+    }
     Ok(id)
 }
 
 #[tauri::command]
-pub async fn resume_session(state: State<'_, Shared>, id: String) -> R<()> {
+pub async fn resume_session(state: State<'_, Shared>, id: String) -> R<bool> {
     let s = state.inner().clone();
     tokio::task::spawn_blocking(move || launcher::resume(&s, &id)).await.map_err(e)?.map_err(e)
 }
@@ -490,24 +532,32 @@ pub async fn refresh_health(state: State<'_, Shared>) -> R<()> {
     tokio::task::spawn_blocking(move || health::refresh_all(&s)).await.map_err(e)
 }
 
+/// Secrets of the named keys listed in settings.ai_keys. They never go through settings.json.
 #[tauri::command]
-pub fn set_api_key(key: String) -> R<()> {
-    let key = key.trim();
-    if key.is_empty() {
+pub fn set_ai_key_secret(id: String, secret: String) -> R<()> {
+    let secret = secret.trim();
+    if secret.is_empty() {
         return Err("empty key".into());
     }
-    assistant::key_entry().map_err(e)?.set_password(key).map_err(e)
+    assistant::key_entry(&id).map_err(e)?.set_password(secret).map_err(e)
 }
 
 #[tauri::command]
-pub fn delete_api_key() -> R<()> {
-    let _ = assistant::key_entry().map_err(e)?.delete_credential();
+pub fn delete_ai_key_secret(id: String) -> R<()> {
+    let _ = assistant::key_entry(&id).map_err(e)?.delete_credential();
     Ok(())
 }
 
+/// Shown only when the user clicks the eye button.
 #[tauri::command]
-pub fn has_api_key() -> bool {
-    assistant::key_entry().and_then(|k| Ok(k.get_password()?)).is_ok()
+pub fn reveal_ai_key(id: String) -> R<Option<String>> {
+    Ok(assistant::key_entry(&id).map_err(e)?.get_password().ok())
+}
+
+/// Whether the assistant can run (an active key with its secret).
+#[tauri::command]
+pub fn has_api_key(state: State<Shared>) -> bool {
+    assistant::has_active_key(&state)
 }
 
 #[tauri::command]

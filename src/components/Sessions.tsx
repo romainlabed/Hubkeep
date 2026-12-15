@@ -1,8 +1,9 @@
-import { GitBranch, Play, Sparkles, Trash2 } from "lucide-react";
+import { ExternalLink, GitBranch, Play, Sparkles, Trash2 } from "lucide-react";
 import { api, type Session } from "../lib/api";
 import { dateTime, timeAgo } from "../lib/format";
 import { useAction } from "../lib/hooks";
 import { useLang, useT } from "../lib/i18n";
+import { toast } from "./controls";
 import { ErrorLine, Markdown, Spinner, StateBadge } from "./ui";
 
 export function SessionCard({ s, onProject, full }: { s: Session; onProject?: () => void; full?: boolean }) {
@@ -20,7 +21,7 @@ export function SessionCard({ s, onProject, full }: { s: Session; onProject?: ()
         <StateBadge state={s.state} />
       </header>
       {s.branch && <div className="muted small row gap"><GitBranch size={12} /> {s.branch}</div>}
-      <p className="task">{s.task || s.last_prompt || "—"}</p>
+      <p className="task">{s.task || (s.last_prompt?.trimStart().startsWith("<") ? null : s.last_prompt) || "—"}</p>
       {full && s.summary && <div className="summary"><Markdown text={s.summary} /></div>}
       <footer>
         <span className="muted small" title={dateTime(s.last_event_at, lang)}>{timeAgo(s.last_event_at, lang)}</span>
@@ -35,8 +36,9 @@ export function SessionCard({ s, onProject, full }: { s: Session; onProject?: ()
               </button>
             </>
           )}
-          <button className="btn small" onClick={() => run(() => api.resumeSession(s.id))}>
-            <Play size={14} /> {t("resume")}
+          {/* a live session usually has its tab open: go there instead of starting a second claude */}
+          <button className="btn small" onClick={() => run(async () => { if (!(await api.resumeSession(s.id)) && s.state !== "ended") toast(t("newTabOpened")); })}>
+            {s.state === "ended" ? <><Play size={14} /> {t("resume")}</> : <><ExternalLink size={14} /> {t("openTab")}</>}
           </button>
         </div>
       </footer>

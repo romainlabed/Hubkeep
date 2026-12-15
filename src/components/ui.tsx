@@ -1,9 +1,9 @@
 import { CircleDot, Hourglass, Loader2, Moon, X } from "lucide-react";
-import { ReactNode, useEffect } from "react";
-import type { SessionState } from "../lib/api";
+import { ReactNode, useEffect, useState } from "react";
+import { api, type SessionState } from "../lib/api";
 import { useT } from "../lib/i18n";
 
-export function Modal({ title, onClose, children, wide, footer }: { title: ReactNode; onClose: () => void; children: ReactNode; wide?: boolean; footer?: ReactNode }) {
+export function Modal({ title, onClose, children, wide, small, footer }: { title: ReactNode; onClose: () => void; children: ReactNode; wide?: boolean; small?: boolean; footer?: ReactNode }) {
   useEffect(() => {
     const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", k);
@@ -11,7 +11,7 @@ export function Modal({ title, onClose, children, wide, footer }: { title: React
   }, [onClose]);
   return (
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className={`modal ${wide ? "wide" : ""}`} role="dialog" aria-modal="true">
+      <div className={`modal ${wide ? "wide" : ""} ${small ? "small" : ""}`} role="dialog" aria-modal="true">
         <header className="modal-head">
           <h2>{title}</h2>
           <button className="icon-btn" onClick={onClose} aria-label="Close">
@@ -121,19 +121,47 @@ function inline(s: string): ReactNode[] {
   );
 }
 
-/** Stable hue per project name, so a project keeps its color everywhere. */
-export function projectHue(name: string): number {
+/** Hue of a #rrggbb color, or null. */
+function hexHue(hex: string | null | undefined): number | null {
+  const m = hex?.match(/^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i);
+  if (!m) return null;
+  const [r, g, b] = m.slice(1).map((x) => parseInt(x, 16) / 255);
+  const max = Math.max(r, g, b), d = max - Math.min(r, g, b);
+  if (d === 0) return 0;
+  const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return Math.round((h * 60 + 360) % 360);
+}
+
+/** Stable hue per project, so a project keeps its color everywhere: its own color when set, else one derived from its name. */
+export function projectHue(name: string, color?: string | null): number {
+  const own = hexHue(color);
+  if (own !== null) return own;
   let h = 2166136261; // FNV-1a, then the golden angle to spread close hashes around the wheel
   for (const c of name) h = Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0;
   return Math.round((h * 137.508) % 360);
 }
 
-/** Rounded gradient tile with the project's initials ("Hub Keep"/"HubKeep" → HK, "Lidboard" → L). */
-export function ProjectLogo({ name, size = 44 }: { name: string; size?: number }) {
+// logos are read once per file: the path changes whenever the logo does
+const logoCache = new Map<string, Promise<string | null>>();
+
+/** The project's logo when it has one, else a rounded tile with its initials ("Hub Keep"/"HubKeep" → HK, "Lidboard" → L) on its color. */
+export function ProjectLogo({ name, size = 44, project }: { name: string; size?: number; project?: { id: number; color?: string | null; logo_path?: string | null } }) {
+  const [src, setSrc] = useState<string | null>(null);
+  const key = project?.logo_path ? `${project.id}:${project.logo_path}` : null;
+  useEffect(() => {
+    setSrc(null);
+    if (!key || !project) return;
+    if (!logoCache.has(key)) logoCache.set(key, api.projectLogo(project.id).catch(() => null));
+    let live = true;
+    logoCache.get(key)!.then((s) => { if (live) setSrc(s); });
+    return () => { live = false; };
+  }, [key]);
+  const box = { width: size, height: size, fontSize: size * 0.38 };
+  if (src) return <span className="project-logo has-img" style={box} aria-hidden><img src={src} alt="" /></span>;
   const words = name.replace(/([a-z])([A-Z])/g, "$1 $2").split(/[\s_\-.]+/).filter(Boolean);
   const initials = (words.length > 1 ? words[0][0] + words[1][0] : name[0] ?? "?").toUpperCase();
   return (
-    <span className="project-logo" style={{ "--h": projectHue(name), width: size, height: size, fontSize: size * 0.38 } as React.CSSProperties} aria-hidden>
+    <span className="project-logo" style={{ "--h": projectHue(name, project?.color), ...box } as React.CSSProperties} aria-hidden>
       {initials}
     </span>
   );

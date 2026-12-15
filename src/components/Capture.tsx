@@ -68,30 +68,77 @@ export function FileDropZone({ files, setFiles }: { files: Upload[]; setFiles: (
   );
 }
 
-export function CaptureModal({ onClose, defaultProject }: { onClose: () => void; defaultProject: number | null }) {
+// an unsaved capture survives closing the window (and restarts): only Cancel throws it away
+const DRAFT_KEY = "hubkeep.captureDraft";
+type CaptureDraft = { projectId: number | null; note: string; files: Upload[] };
+
+function loadDraft(): CaptureDraft | null {
+  try {
+    return JSON.parse(localStorage.getItem(DRAFT_KEY) ?? "null");
+  } catch {
+    return null;
+  }
+}
+
+/** Returns false when the images did not fit in storage (the text is kept anyway). */
+function storeDraft(d: CaptureDraft): boolean {
+  if (!d.note.trim() && !d.files.length) {
+    localStorage.removeItem(DRAFT_KEY);
+    return true;
+  }
+  try {
+    localStorage.setItem(DRAFT_KEY, JSON.stringify(d));
+    return true;
+  } catch {
+    localStorage.setItem(DRAFT_KEY, JSON.stringify({ ...d, files: [] }));
+    return false;
+  }
+}
+
+export function CaptureModal({ onClose, defaultProject, initialFiles = [], autoTriage }: { onClose: () => void; defaultProject: number | null; initialFiles?: Upload[]; autoTriage: boolean }) {
   const t = useT();
+  const [restored] = useState(loadDraft);
   const [projects, setProjects] = useState<Project[]>([]);
-  const [projectId, setProjectId] = useState<number | null>(defaultProject);
-  const [note, setNote] = useState("");
-  const [files, setFiles] = useState<Upload[]>([]);
+  // with triage on, the assistant picks the project unless the user does
+  const [projectId, setProjectId] = useState<number | null>(restored ? restored.projectId : autoTriage ? null : defaultProject);
+  const [note, setNote] = useState(restored?.note ?? "");
+  const [files, setFiles] = useState<Upload[]>([...(restored?.files ?? []), ...initialFiles]);
+  const [imagesKept, setImagesKept] = useState(true);
+  const [asking, setAsking] = useState(false);
   const { busy, error, run } = useAction();
 
   useEffect(() => {
     api.listProjects().then(setProjects);
   }, []);
+  useEffect(() => {
+    setImagesKept(storeDraft({ projectId, note, files }));
+  }, [projectId, note, files]);
 
   const save = async () => {
-    if (await run(() => api.capture(projectId, note, files))) onClose();
+    if (await run(() => api.capture(projectId, note, files))) {
+      localStorage.removeItem(DRAFT_KEY);
+      onClose();
+    }
+  };
+  const discard = () => {
+    localStorage.removeItem(DRAFT_KEY);
+    onClose();
+  };
+  // X, Escape, backdrop and Cancel all land here: an empty capture just closes, otherwise ask
+  const leave = () => {
+    if (asking) return; // Escape reaches this modal too while the question is open
+    if (note.trim() || files.length) setAsking(true);
+    else discard();
   };
 
   return (
     <Modal
       title={t("capture")}
-      onClose={onClose}
+      onClose={leave}
       footer={
         <>
           <span className="muted small">Ctrl+Enter</span>
-          <button className="btn" onClick={onClose}>{t("cancel")}</button>
+          <button className="btn" onClick={leave}>{t("cancel")}</button>
           <button className="btn primary" disabled={busy || (!note.trim() && !files.length)} onClick={save}>
             {busy && <Spinner />} {t("save")}
           </button>
@@ -100,7 +147,7 @@ export function CaptureModal({ onClose, defaultProject }: { onClose: () => void;
     >
       <label className="field">
         <span>{t("project")}</span>
-        <Select<number | null> value={projectId ?? null} options={[{ value: null, label: t("noProject") }, ...projects.map((p) => ({ value: p.id, label: p.name }))]} onChange={setProjectId} />
+        <Select<number | null> value={projectId ?? null} options={[{ value: null, label: autoTriage ? t("autoProject") : t("noProject") }, ...projects.map((p) => ({ value: p.id, label: p.name }))]} onChange={setProjectId} />
       </label>
       <textarea
         autoFocus
@@ -111,7 +158,21 @@ export function CaptureModal({ onClose, defaultProject }: { onClose: () => void;
         onKeyDown={(e) => e.key === "Enter" && e.ctrlKey && save()}
       />
       <FileDropZone files={files} setFiles={setFiles} />
+      {restored && (restored.note.trim() || restored.files.length > 0) && <p className="muted small">{t("draftRestored")}</p>}
+      {!imagesKept && <p className="muted small">{t("draftImagesTooBig")}</p>}
       <ErrorLine error={error} />
+      {asking && (
+        <Modal small title={t("discardDraft")} onClose={() => setAsking(false)} footer={
+          <>
+            <button className="btn ghost danger" onClick={discard}><Trash2 size={15} /> {t("deleteCapture")}</button>
+            <div className="grow" />
+            <button className="btn" onClick={onClose}>{t("keepDraft")}</button>
+            <button className="btn primary" autoFocus onClick={() => setAsking(false)}>{t("keepEditing")}</button>
+          </>
+        }>
+          <p>{t("discardDraftHint")}</p>
+        </Modal>
+      )}
     </Modal>
   );
 }

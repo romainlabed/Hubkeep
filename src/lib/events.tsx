@@ -1,4 +1,4 @@
-import { AlertTriangle, Bot, Hand, MessageSquare, MessageSquareText, Trash2, Undo2, FolderCog, Camera, CircleStop, FilePlus2, FileText, FolderPlus, Hourglass, ListChecks, Pencil, Play, RotateCcw, SkipForward, Sparkles } from "lucide-react";
+import { AlertTriangle, AppWindow, Bot, Wand2, Hand, MessageSquare, MessageSquareText, Trash2, Undo2, FolderCog, Camera, CircleStop, FilePlus2, FileText, FolderPlus, Hourglass, ListChecks, Pencil, Play, RotateCcw, SkipForward, Sparkles } from "lucide-react";
 import type { ReactElement } from "react";
 
 export type Tone = "info" | "warn" | "bad" | "good" | "accent" | "muted";
@@ -25,6 +25,9 @@ export const EVENT_META: Record<string, { label: [string, string]; icon: ReactEl
   item_deleted: { label: ["item deleted", "ticket supprimé"], icon: <Trash2 size={14} />, tone: "bad" },
   project_updated: { label: ["project updated", "projet modifié"], icon: <FolderCog size={14} />, tone: "info" },
   recap_skipped: { label: ["recap skipped", "récap ignoré"], icon: <SkipForward size={14} />, tone: "muted" },
+  triaged: { label: ["capture triaged", "capture triée"], icon: <Wand2 size={14} />, tone: "good" },
+  triage_failed: { label: ["capture triage failed", "échec du tri d'une capture"], icon: <AlertTriangle size={14} />, tone: "bad" },
+  focused: { label: ["terminal tab opened", "onglet du terminal ouvert"], icon: <AppWindow size={14} />, tone: "info" },
 };
 
 export function eventMeta(kind: string) {

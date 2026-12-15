@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { CaptureModal } from "./components/Capture";
 import { Sidebar, TitleBar, type Page } from "./components/Shell";
 import { UpdateBanner } from "./components/UpdateBanner";
-import { api, type Settings } from "./lib/api";
+import { api, type Settings, type Upload } from "./lib/api";
 import { useLive } from "./lib/hooks";
 import { LangContext } from "./lib/i18n";
 import { Dashboard } from "./pages/Dashboard";
@@ -28,13 +28,14 @@ function useSystemDark() {
 export default function App() {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [page, setPage] = useState<Page>({ name: "dashboard" });
-  const [capture, setCapture] = useState(false);
+  const [capture, setCapture] = useState<{ id: number; files: Upload[] } | null>(null);
   const systemDark = useSystemDark();
   const dash = useLive(api.dashboard);
 
   useEffect(() => {
     api.getSettings().then(setSettings);
-    const un = listen("hub://capture", () => setCapture(true));
+    // a new shortcut press while the window is open remounts it: the draft is restored, the new screenshot added
+    const un = listen<{ files?: Upload[] } | null>("hub://capture", (e) => setCapture({ id: Date.now(), files: e.payload?.files ?? [] }));
     return () => {
       un.then((f) => f());
     };
@@ -65,7 +66,7 @@ export default function App() {
       <div className="app">
         <TitleBar dash={dash.data} theme={theme} onTheme={toggleTheme} go={setPage} />
         <div className="body">
-          <Sidebar page={page} go={setPage} inboxCount={dash.data?.stats.inbox ?? 0} onCapture={() => setCapture(true)} />
+          <Sidebar page={page} go={setPage} inboxCount={dash.data?.stats.inbox ?? 0} onCapture={() => setCapture({ id: Date.now(), files: [] })} />
           <main className="main">
             <UpdateBanner enabled={settings.auto_update} />
             {page.name === "dashboard" && <Dashboard go={setPage} />}
@@ -78,7 +79,7 @@ export default function App() {
         </div>
         <Toaster />
         <AssistantDock currentProject={page.name === "project" ? page.projectId ?? null : null} />
-        {capture && <CaptureModal onClose={() => setCapture(false)} defaultProject={defaultProject} />}
+        {capture && <CaptureModal key={capture.id} onClose={() => setCapture(null)} defaultProject={defaultProject} initialFiles={capture.files} autoTriage={settings.auto_triage} />}
       </div>
     </LangContext.Provider>
   );

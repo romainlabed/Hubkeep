@@ -100,7 +100,8 @@ pub fn open(path: &std::path::Path) -> anyhow::Result<Connection> {
 fn migrate(conn: &Connection) -> anyhow::Result<()> {
     conn.execute_batch(SCHEMA)?;
     // columns added after the first release: ALTER fails when they already exist, which is fine
-    for sql in ["ALTER TABLE items ADD COLUMN labels TEXT NOT NULL DEFAULT '[]'", "ALTER TABLE items ADD COLUMN due_date TEXT", "ALTER TABLE items ADD COLUMN claimed_by TEXT"] {
+    for sql in ["ALTER TABLE items ADD COLUMN labels TEXT NOT NULL DEFAULT '[]'", "ALTER TABLE items ADD COLUMN due_date TEXT", "ALTER TABLE items ADD COLUMN claimed_by TEXT",
+        "ALTER TABLE projects ADD COLUMN logo_path TEXT", "ALTER TABLE projects ADD COLUMN color TEXT"] {
         let _ = conn.execute(sql, []);
     }
     Ok(())

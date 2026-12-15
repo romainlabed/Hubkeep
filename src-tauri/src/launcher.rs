@@ -21,16 +21,52 @@ pub fn wsl_command(state: &AppState) -> Command {
     c
 }
 
-pub fn resume(state: &AppState, sid: &str) -> anyhow::Result<()> {
+/// Short session id shown in tab titles, so the tab can be found again.
+fn short_sid(sid: &str) -> &str {
+    &sid[..sid.len().min(8)]
+}
+
+/// Titles that can identify a live session's tab, most reliable first. "s:" = contained in the title
+/// (titles Hubkeep sets itself); "w:" = the whole title or its last path segment (a shell showing its folder),
+/// so a common word like a project name never matches some unrelated path.
+fn tab_patterns(sid: &str, project_name: &str, cwd: &str, claimed: &[i64]) -> Vec<String> {
+    let mut p = vec![format!("s:{}", short_sid(sid))];
+    p.extend(claimed.iter().map(|id| format!("s:{project_name} #{id}")));
+    if let Some(folder) = cwd.rsplit('/').next().filter(|f| *f != project_name) {
+        p.push(format!("w:{folder}"));
+    }
+    p.push(format!("w:{project_name}"));
+    p
+}
+
+/// "Resume": go to the session's tab when it is still open, else open a new tab with `claude --resume`.
+/// Returns true when an existing tab was focused.
+pub fn resume(state: &AppState, sid: &str) -> anyhow::Result<bool> {
     anyhow::ensure!(paths::safe_session_id(sid), "invalid session id");
-    let (cwd, branch, project_path, project_name) = {
+    let (cwd, branch, project_path, project_name, live) = {
         let conn = state.db.lock().unwrap();
         conn.query_row(
-            "SELECT s.cwd, s.branch, p.path, p.name FROM sessions s JOIN projects p ON p.id = s.project_id WHERE s.id = ?1",
+            "SELECT s.cwd, s.branch, p.path, p.name, s.state != 'ended' FROM sessions s JOIN projects p ON p.id = s.project_id WHERE s.id = ?1",
             [sid],
-            |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?)),
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, bool>(4)?)),
         )?
     };
+    if live {
+        let claimed: Vec<i64> = {
+            let conn = state.db.lock().unwrap();
+            let mut st = conn.prepare("SELECT id FROM items WHERE claimed_by = ?1")?;
+            let ids = st.query_map([sid], |r| r.get(0))?.collect::<Result<_, _>>()?;
+            ids
+        };
+        match crate::winctl::focus_terminal_tab(&tab_patterns(sid, &project_name, &cwd, &claimed)) {
+            Ok(true) => {
+                db::log_event(&state.db.lock().unwrap(), Some(sid), None, "focused", "")?;
+                return Ok(true);
+            }
+            Ok(false) => {}
+            Err(err) => eprintln!("focus tab: {err}"),
+        }
+    }
     anyhow::ensure!(paths::safe_for_command(&cwd), "unsupported characters in path {cwd}");
     // Claude stores sessions per directory: a removed worktree must come back at the same path.
     if !std::path::Path::new(&state.win_path(&cwd)).exists() {
@@ -39,11 +75,11 @@ pub fn resume(state: &AppState, sid: &str) -> anyhow::Result<()> {
         anyhow::ensure!(out.status.success(), "could not recreate worktree: {}", String::from_utf8_lossy(&out.stderr));
     }
     let s = state.settings();
-    let title = paths::sanitize(&format!("{project_name} (resume)"));
+    let title = paths::sanitize(&format!("{project_name} · {}", short_sid(sid)));
     run(&render(&s.resume_command, &[("distro", &state.distro()), ("cwd", &cwd), ("shell", &s.shell), ("session", sid), ("title", &title)]))?;
     let conn = state.db.lock().unwrap();
     db::log_event(&conn, Some(sid), None, "resumed", "")?;
-    Ok(())
+    Ok(false)
 }
 
 pub fn launch_item(state: &AppState, item_id: i64) -> anyhow::Result<()> {
@@ -57,7 +93,7 @@ pub fn launch_item(state: &AppState, item_id: i64) -> anyhow::Result<()> {
     let prompt = format!(
         "Hubkeep ticket #{id} ({kind}, priority {priority}) for project {project}.\n\n# {title}\n\n{body}\n\n{plan}\n\n\
 Work in your own git worktree, following the project's rules. When you start, call the hubkeep MCP tool update_item with id {id} and status \"doing\"; \
-when finished, set it to \"done\" and summarize what you did.",
+when finished, set it to \"review\" (the developer moves it to done after checking) and summarize what you did in a comment with add_comment.",
         id = item_id,
         kind = item["kind"].as_str().unwrap_or(""),
         priority = item["priority"].as_str().unwrap_or(""),
@@ -83,5 +119,12 @@ mod tests {
     #[test]
     fn renders_templates() {
         assert_eq!(super::render("a {x} {y} {x}", &[("x", "1"), ("y", "2")]), "a 1 2 1");
+    }
+
+    #[test]
+    fn tab_patterns_most_reliable_first() {
+        let p = super::tab_patterns("8e70e766-65e5", "Hubkeep", "/mnt/e/ProjectDev/Hubkeep.worktrees/feat-x", &[5]);
+        assert_eq!(p, vec!["s:8e70e766", "s:Hubkeep #5", "w:feat-x", "w:Hubkeep"]);
+        assert_eq!(super::tab_patterns("abc", "App", "/p/App", &[]), vec!["s:abc", "w:App"]);
     }
 }
