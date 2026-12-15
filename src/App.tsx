@@ -7,7 +7,9 @@ import { api, type Settings } from "./lib/api";
 import { useLive } from "./lib/hooks";
 import { LangContext } from "./lib/i18n";
 import { Dashboard } from "./pages/Dashboard";
-import { AssistantPage, InboxPage, RecapsPage } from "./pages/Misc";
+import { InboxPage, RecapsPage } from "./pages/Misc";
+import { AssistantDock } from "./components/Chat";
+import { Toaster } from "./components/controls";
 import { ProjectDetail } from "./pages/ProjectDetail";
 import { Projects } from "./pages/Projects";
 import { SettingsPage } from "./pages/Settings";
@@ -49,13 +51,19 @@ export default function App() {
   }, [settings, systemDark]);
 
   if (!settings) return null;
+  const theme = settings.theme === "system" ? (systemDark ? "dark" : "light") : settings.theme;
+  const toggleTheme = () => {
+    const next = { ...settings, theme: theme === "dark" ? ("light" as const) : ("dark" as const) };
+    setSettings(next);
+    api.saveSettings(next);
+  };
   // capture goes to the project the most recent agent works on
   const defaultProject = dash.data?.sessions[0]?.project_id ?? null;
 
   return (
     <LangContext.Provider value={settings.language}>
       <div className="app">
-        <TitleBar />
+        <TitleBar dash={dash.data} theme={theme} onTheme={toggleTheme} go={setPage} />
         <div className="body">
           <Sidebar page={page} go={setPage} inboxCount={dash.data?.stats.inbox ?? 0} onCapture={() => setCapture(true)} />
           <main className="main">
@@ -64,11 +72,12 @@ export default function App() {
             {page.name === "projects" && <Projects go={setPage} dormantDays={settings.dormant_days} />}
             {page.name === "project" && page.projectId && <ProjectDetail id={page.projectId} tab={page.tab} go={setPage} dormantDays={settings.dormant_days} />}
             {page.name === "inbox" && <InboxPage />}
-            {page.name === "assistant" && <AssistantPage />}
             {page.name === "recaps" && <RecapsPage />}
             {page.name === "settings" && <SettingsPage settings={settings} onChange={setSettings} tab={page.tab} />}
           </main>
         </div>
+        <Toaster />
+        <AssistantDock currentProject={page.name === "project" ? page.projectId ?? null : null} />
         {capture && <CaptureModal onClose={() => setCapture(false)} defaultProject={defaultProject} />}
       </div>
     </LangContext.Provider>

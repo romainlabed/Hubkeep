@@ -1,6 +1,5 @@
 import { Inbox as InboxIcon, Sparkles } from "lucide-react";
 import { Board } from "../components/Backlog";
-import { ChatPanel } from "../components/Chat";
 import { Empty, ErrorLine, Markdown, Spinner } from "../components/ui";
 import { api } from "../lib/api";
 import { dateTime } from "../lib/format";
@@ -21,16 +20,6 @@ export function InboxPage() {
       </header>
       <ErrorLine error={triage.error} />
       {triage.busy || data?.length ? <Board projectId={null} columns={["inbox"]} /> : <Empty icon={<InboxIcon size={28} />}>{t("inboxEmpty")}</Empty>}
-    </div>
-  );
-}
-
-export function AssistantPage() {
-  const t = useT();
-  return (
-    <div className="page fill">
-      <header className="page-head"><h1>{t("assistant")}</h1></header>
-      <ChatPanel projectId={null} />
     </div>
   );
 }

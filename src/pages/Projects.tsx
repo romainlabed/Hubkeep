@@ -1,7 +1,7 @@
-import { AlertTriangle, Bot, Download, FolderPlus, GitCommit, GitPullRequest, Moon, RefreshCw } from "lucide-react";
+import { AlertTriangle, Bot, CircleDot, Download, FolderPlus, GitCommit, GitPullRequest, Inbox, ListTodo, Moon, RefreshCw } from "lucide-react";
 import { useState } from "react";
 import type { Page } from "../components/Shell";
-import { Empty, ErrorLine, Modal, Spinner } from "../components/ui";
+import { Empty, ErrorLine, Modal, ProjectLogo, projectHue, Spinner } from "../components/ui";
 import { api, type Project } from "../lib/api";
 import { daysSince, timeAgo } from "../lib/format";
 import { useAction, useLive } from "../lib/hooks";
@@ -68,20 +68,24 @@ export function Projects({ go, dormantDays }: { go: (p: Page) => void; dormantDa
       ) : (
         <div className="project-grid">
           {list.map((p) => (
-            <button key={p.id} className="project-card" onClick={() => go({ name: "project", projectId: p.id })}>
-              <div className="row between">
-                <strong className="project-name">{p.name}</strong>
+            <button key={p.id} className="project-card" style={{ "--h": projectHue(p.name) } as React.CSSProperties} onClick={() => go({ name: "project", projectId: p.id })}>
+              <div className="pc-head">
+                <ProjectLogo name={p.name} />
+                <div className="pc-title">
+                  <strong className="project-name">{p.name}</strong>
+                  <span className="muted small mono clamp" title={p.path}>{p.path.split("/").slice(-2).join("/")}</span>
+                </div>
                 {p.active_sessions > 0 && <span className="badge state-working"><Bot size={12} /> {p.active_sessions}</span>}
               </div>
-              <span className="muted small mono clamp">{p.path}</span>
-              {p.description && <p className="small clamp">{p.description}</p>}
-              <HealthLine p={p} dormantDays={dormantDays} />
-              <div className="row gap small muted">
-                <span>{p.open_items} {t("openItems").toLowerCase()}</span>
-                {p.inbox > 0 && <span>· {p.inbox} {t("inbox").toLowerCase()}</span>}
+              <p className={`pc-desc ${p.description || p.health?.readme ? "" : "muted"}`}>{p.description || p.health?.readme || t("noDescription")}</p>
+              <div className="pc-stats">
+                <span title={t("openItems")}><ListTodo size={14} /> <b>{p.open_items}</b></span>
+                <span title={t("inbox")} className={p.inbox > 0 ? "hot" : ""}><Inbox size={14} /> <b>{p.inbox}</b></span>
+                <span title={t("sessions")}><CircleDot size={14} /> <b>{p.total_sessions}</b></span>
                 <span className="grow" />
-                <span>{timeAgo(p.last_activity, lang)}</span>
+                <span className="muted">{timeAgo(p.last_activity, lang)}</span>
               </div>
+              <HealthLine p={p} dormantDays={dormantDays} />
             </button>
           ))}
         </div>

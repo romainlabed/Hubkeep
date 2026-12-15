@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, toUploads, type Project, type Upload } from "../lib/api";
 import { useAction } from "../lib/hooks";
 import { useT } from "../lib/i18n";
+import { Select } from "./controls";
 import { ErrorLine, Modal, Spinner } from "./ui";
 
 /** Collects pasted, dropped or picked files. Shared by the capture modal and the item editor. */
@@ -99,12 +100,7 @@ export function CaptureModal({ onClose, defaultProject }: { onClose: () => void;
     >
       <label className="field">
         <span>{t("project")}</span>
-        <select value={projectId ?? ""} onChange={(e) => setProjectId(e.target.value ? Number(e.target.value) : null)}>
-          <option value="">{t("noProject")}</option>
-          {projects.map((p) => (
-            <option key={p.id} value={p.id}>{p.name}</option>
-          ))}
-        </select>
+        <Select<number | null> value={projectId ?? null} options={[{ value: null, label: t("noProject") }, ...projects.map((p) => ({ value: p.id, label: p.name }))]} onChange={setProjectId} />
       </label>
       <textarea
         autoFocus

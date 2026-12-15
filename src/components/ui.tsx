@@ -120,3 +120,21 @@ function inline(s: string): ReactNode[] {
     ),
   );
 }
+
+/** Stable hue per project name, so a project keeps its color everywhere. */
+export function projectHue(name: string): number {
+  let h = 2166136261; // FNV-1a, then the golden angle to spread close hashes around the wheel
+  for (const c of name) h = Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0;
+  return Math.round((h * 137.508) % 360);
+}
+
+/** Rounded gradient tile with the project's initials ("Hub Keep"/"HubKeep" → HK, "Lidboard" → L). */
+export function ProjectLogo({ name, size = 44 }: { name: string; size?: number }) {
+  const words = name.replace(/([a-z])([A-Z])/g, "$1 $2").split(/[\s_\-.]+/).filter(Boolean);
+  const initials = (words.length > 1 ? words[0][0] + words[1][0] : name[0] ?? "?").toUpperCase();
+  return (
+    <span className="project-logo" style={{ "--h": projectHue(name), width: size, height: size, fontSize: size * 0.38 } as React.CSSProperties} aria-hidden>
+      {initials}
+    </span>
+  );
+}
