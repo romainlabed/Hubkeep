@@ -1,18 +1,20 @@
 import { openPath, openUrl } from "@tauri-apps/plugin-opener";
-import { ArrowLeft, BookOpen, FolderGit2, FolderOpen, Inbox, Pencil, Trash2 } from "lucide-react";
-import { useState } from "react";
-import { Board } from "../components/Backlog";
-import { ChatPanel } from "../components/Chat";
+import { ArrowLeft, BookOpen, CircleDot, FolderGit2, FolderOpen, GitCommit, GitPullRequest, Inbox, ListTodo, Pencil, Trash2 } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Board, Issues } from "../components/Backlog";
+import { EventsView } from "../components/Events";
+import { RichMarkdown } from "../components/Readme";
+import { Select } from "../components/controls";
 import { SessionCard } from "../components/Sessions";
 import type { Page } from "../components/Shell";
-import { Empty, ErrorLine, Modal, Spinner } from "../components/ui";
+import { Empty, ErrorLine, Modal, ProjectLogo, projectHue, Spinner } from "../components/ui";
 import { api, type Project } from "../lib/api";
-import { dateTime } from "../lib/format";
+import { timeAgo } from "../lib/format";
 import { useAction, useLive } from "../lib/hooks";
 import { useLang, useT, type Key } from "../lib/i18n";
 import { HealthLine } from "./Projects";
 
-const TABS = ["overview", "backlog", "sessions", "assistant", "events"] as const;
+const TABS = ["overview", "backlog", "sessions", "events"] as const;
 
 export function ProjectDetail({ id, tab, go, dormantDays }: { id: number; tab?: string; go: (p: Page) => void; dormantDays: number }) {
   const t = useT();
@@ -21,6 +23,11 @@ export function ProjectDetail({ id, tab, go, dormantDays }: { id: number; tab?: 
   const current = (TABS as readonly string[]).includes(tab ?? "") ? tab! : "overview";
   const [editing, setEditing] = useState(false);
   const triage = useAction();
+  const [readme, setReadme] = useState<{ text: string | null } | null>(null); // null = loading
+  useEffect(() => {
+    setReadme(null);
+    api.projectReadme(id).then((text) => setReadme({ text }), () => setReadme({ text: null }));
+  }, [id]);
 
   if (!data) return <div className="page"><ErrorLine error={error} /></div>;
   const p = data.project;
@@ -28,18 +35,18 @@ export function ProjectDetail({ id, tab, go, dormantDays }: { id: number; tab?: 
 
   return (
     <div className="page">
-      <header className="page-head">
+      <header className="page-head project-hero" style={{ "--h": projectHue(p.name) } as React.CSSProperties}>
         <div className="row gap">
           <button className="icon-btn" onClick={() => go({ name: "projects" })} aria-label="back"><ArrowLeft size={18} /></button>
-          <div>
+          <ProjectLogo name={p.name} size={56} />
+          <div className="ph-text">
             <h1>{p.name}</h1>
+            {(p.description || p.health?.readme) && <p className="ph-desc">{p.description || p.health?.readme}</p>}
             <span className="muted small mono">{p.path}</span>
           </div>
         </div>
         <div className="row gap">
-          <select value={p.status} onChange={(e) => api.updateProject(id, { status: e.target.value as Project["status"] })}>
-            {["active", "paused", "archived"].map((s) => <option key={s} value={s}>{t(s as Key)}</option>)}
-          </select>
+          <Select value={p.status} label={t("status")} options={(["active", "paused", "archived"] as const).map((s) => ({ value: s, label: t(s) }))} onChange={(status) => api.updateProject(id, { status })} />
           <button className="btn ghost" onClick={() => openPath(p.win_path)}><FolderOpen size={15} /> {t("openFolder")}</button>
           {p.repo_url && <button className="btn ghost" onClick={() => openUrl(p.repo_url!)}><FolderGit2 size={15} /> {t("repository")}</button>}
           {p.lidspace_url && <button className="btn ghost" onClick={() => openUrl(p.lidspace_url!)}><BookOpen size={15} /> {t("lidspace")}</button>}
@@ -53,52 +60,74 @@ export function ProjectDetail({ id, tab, go, dormantDays }: { id: number; tab?: 
       </nav>
 
       {current === "overview" && (
-        <div className="dash-grid">
-          <section className="panel">
-            <h2>{t("description")}</h2>
-            <p className={p.description ? "" : "muted"}>{p.description || "—"}</p>
-            <HealthLine p={p} dormantDays={dormantDays} />
-            {p.health?.open_prs?.map((pr) => (
-              <button key={pr.number} className="link block" onClick={() => openUrl(pr.url)}>#{pr.number} {pr.title}</button>
-            ))}
-          </section>
-          <section className="panel">
-            <div className="section-head">
-              <h2><Inbox size={16} /> {t("inbox")}</h2>
-              <button className="btn small" disabled={triage.busy} onClick={() => triage.run(() => api.triageInbox(id))}>
-                {triage.busy && <Spinner />} {t("triage")}
-              </button>
-            </div>
-            <ErrorLine error={triage.error} />
-            <Board projectId={id} columns={["inbox"]} />
-          </section>
-          <section className="panel span-3">
-            <h2>{t("sessions")}</h2>
-            {data.sessions.length === 0 ? <p className="muted">{t("noSessions")}</p> : (
-              <div className="cards">{data.sessions.slice(0, 6).map((s) => <SessionCard key={s.id} s={s} full />)}</div>
+        <>
+        <div className="tiles four">
+          {[
+            { label: t("openItems"), value: data.project.open_items, icon: <ListTodo size={18} />, tab: "backlog" },
+            { label: t("inbox"), value: data.project.inbox, icon: <Inbox size={18} />, tab: "backlog" },
+            { label: t("sessions"), value: data.sessions.length, icon: <CircleDot size={18} />, tab: "sessions" },
+            { label: t("lastCommit"), value: timeAgo(p.health?.last_commit_at, lang), icon: <GitCommit size={18} />, small: true },
+          ].map((tile) => (
+            <button key={tile.label} className="tile" disabled={!tile.tab} onClick={() => tile.tab && setTab(tile.tab)}>
+              <span className="tile-label">{tile.icon} {tile.label}</span>
+              <span className={`tile-value ${tile.small ? "small-value" : ""}`}>{tile.value}</span>
+            </button>
+          ))}
+        </div>
+        <div className="overview">
+          <section className="panel readme-panel">
+            <h2 className="readme-head"><BookOpen size={16} /> README.md</h2>
+            {readme === null ? <Spinner /> : readme.text ? <RichMarkdown text={readme.text} projectId={id} /> : (
+              <Empty icon={<BookOpen size={26} />}>{t("noReadme")}</Empty>
             )}
           </section>
+          <aside className="overview-side">
+            <section className="panel about">
+              <h2>{t("about")}</h2>
+              <p className={p.description || p.health?.readme ? "" : "muted"}>{p.description || p.health?.readme || t("noDescription")}</p>
+              <ul className="about-links">
+                {p.repo_url && <li><button className="link" onClick={() => openUrl(p.repo_url!)}><FolderGit2 size={14} /> {p.repo_url.replace(/^https?:\/\//, "")}</button></li>}
+                {p.lidspace_url && <li><button className="link" onClick={() => openUrl(p.lidspace_url!)}><BookOpen size={14} /> {t("lidspace")}</button></li>}
+                <li><button className="link" onClick={() => openPath(p.win_path)}><FolderOpen size={14} /> <span className="mono small">{p.path}</span></button></li>
+              </ul>
+              <HealthLine p={p} dormantDays={dormantDays} />
+              {!!p.health?.open_prs?.length && (
+                <div className="about-prs">
+                  {p.health.open_prs.map((pr) => (
+                    <button key={pr.number} className="link block" onClick={() => openUrl(pr.url)}><GitPullRequest size={13} /> #{pr.number} {pr.title}</button>
+                  ))}
+                </div>
+              )}
+            </section>
+            <section className="panel">
+              <div className="section-head">
+                <h2><Inbox size={16} /> {t("inbox")}</h2>
+                <button className="btn small" disabled={triage.busy} onClick={() => triage.run(() => api.triageInbox(id))}>
+                  {triage.busy && <Spinner />} {t("triage")}
+                </button>
+              </div>
+              <ErrorLine error={triage.error} />
+              <Board projectId={id} columns={["inbox"]} />
+            </section>
+            <section className="panel">
+              <div className="section-head">
+                <h2><CircleDot size={16} /> {t("sessions")}</h2>
+                {data.sessions.length > 3 && <button className="btn small ghost" onClick={() => setTab("sessions")}>{t("seeAll")}</button>}
+              </div>
+              {data.sessions.length === 0 ? <p className="muted">{t("noSessions")}</p> : (
+                <div className="cards one">{data.sessions.slice(0, 3).map((s) => <SessionCard key={s.id} s={s} />)}</div>
+              )}
+            </section>
+          </aside>
         </div>
+        </>
       )}
-      {current === "backlog" && <Board projectId={id} columns={["inbox", "todo", "doing", "done"]} />}
+      {current === "backlog" && <Issues projectId={id} />}
       {current === "sessions" &&
         (data.sessions.length === 0 ? <Empty>{t("noSessions")}</Empty> : (
           <div className="cards">{data.sessions.map((s) => <SessionCard key={s.id} s={s} full />)}</div>
         ))}
-      {current === "assistant" && <ChatPanel projectId={id} />}
-      {current === "events" && (
-        <table className="table">
-          <tbody>
-            {data.events.map((e) => (
-              <tr key={e.id}>
-                <td className="nowrap muted small">{dateTime(e.at, lang)}</td>
-                <td><span className="chip">{e.kind}</span></td>
-                <td>{e.detail}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
+      {current === "events" && <EventsView projectId={id} />}
       {editing && <EditProject p={p} onClose={() => setEditing(false)} onDeleted={() => go({ name: "projects" })} />}
     </div>
   );

@@ -1,8 +1,9 @@
 import { getVersion } from "@tauri-apps/api/app";
 import { openPath, openUrl } from "@tauri-apps/plugin-opener";
 import { check } from "@tauri-apps/plugin-updater";
-import { Bell, Bot, CheckCircle2, Copy, Download, Info, Monitor, Moon, NotebookText, Palette, Plug, RotateCcw, Sun, TerminalSquare, XCircle } from "lucide-react";
+import { Bell, Bot, CheckCircle2, Copy, Download, Info, Monitor, Network, Moon, NotebookText, Palette, Plug, RotateCcw, Sun, TerminalSquare, XCircle } from "lucide-react";
 import { ReactNode, useEffect, useRef, useState } from "react";
+import { Select, Slider, toast } from "../components/controls";
 import { installUpdate } from "../components/UpdateBanner";
 import { ErrorLine, Spinner } from "../components/ui";
 import { api, type Integration, type Settings } from "../lib/api";
@@ -18,6 +19,7 @@ const SECTIONS: [string, ReactNode, Txt][] = [
   ["appearance", <Palette size={16} />, L("Appearance", "Apparence")],
   ["general", <Monitor size={16} />, L("General", "Général")],
   ["integration", <Plug size={16} />, L("Integration", "Intégration")],
+  ["mcp", <Network size={16} />, L("MCP server", "Serveur MCP")],
   ["agents", <TerminalSquare size={16} />, L("Agents & terminal", "Agents et terminal")],
   ["assistant", <Bot size={16} />, L("Assistant", "Assistant")],
   ["notifications", <Bell size={16} />, L("Notifications", "Notifications")],
@@ -36,6 +38,14 @@ export function SettingsPage({ settings, onChange, tab }: { settings: Settings; 
   const [s, setS] = useState(settings);
   const [notes, setNotes] = useState<string[]>([]);
   const timer = useRef<number | undefined>(undefined);
+  const [defs, setDefs] = useState<Settings | null>(null);
+  // the title bar can switch the theme while this page is open: keep the local copy in step
+  useEffect(() => {
+    setS((x) => ({ ...x, theme: settings.theme }));
+  }, [settings.theme]);
+  useEffect(() => {
+    api.defaultSettings().then(setDefs);
+  }, []);
 
   useEffect(() => {
     setSection(tab ?? "appearance");
@@ -63,10 +73,14 @@ export function SettingsPage({ settings, onChange, tab }: { settings: Settings; 
     field(label, <input type="checkbox" className="switch" checked={s[k] as boolean} onChange={(e) => set(k, e.target.checked as never)} />, help);
   const text = (k: keyof Settings, label: Txt, help?: Txt, mono = false) =>
     field(label, <input className={mono ? "mono" : ""} value={s[k] as string} onChange={(e) => set(k, e.target.value as never)} />, help);
-  const num = (k: keyof Settings, label: Txt, help?: Txt, min = 0, max = 100000000) =>
-    field(label, <input type="number" min={min} max={max} value={s[k] as number} onChange={(e) => set(k, Math.max(min, Math.min(max, Number(e.target.value) || 0)) as never)} />, help);
+  type SlideOpts = { min: number; max: number; step?: number; unit?: Txt; format?: (n: number) => string };
+  const slide = (k: keyof Settings, label: Txt, o: SlideOpts, help?: Txt) =>
+    field(label, (
+      <Slider value={s[k] as number} def={(defs?.[k] ?? s[k]) as number} min={o.min} max={o.max} step={o.step} unit={o.unit && tr(o.unit)} format={o.format}
+        label={tr(label)} resetLabel={tr(L("Default", "Par défaut"))} onChange={(v) => set(k, v as never)} />
+    ), help);
   const select = (k: keyof Settings, label: Txt, options: [string, Txt][], help?: Txt) =>
-    field(label, <select value={s[k] as string} onChange={(e) => set(k, e.target.value as never)}>{options.map(([v, l]) => <option key={v} value={v}>{tr(l)}</option>)}</select>, help);
+    field(label, <Select value={s[k] as string} label={tr(label)} options={options.map(([v, l]) => ({ value: v, label: tr(l) }))} onChange={(v) => set(k, v as never)} />, help);
   const list = (k: "roots" | "group_folders" | "ignored_folders", label: Txt, help?: Txt) =>
     field(label, <textarea className="mono" rows={3} value={s[k].join("\n")} onChange={(e) => set(k, e.target.value.split("\n").map((x) => x.trim()).filter(Boolean))} />, help);
 
@@ -79,7 +93,7 @@ export function SettingsPage({ settings, onChange, tab }: { settings: Settings; 
       </nav>
       <div className="settings-body">
         {notes.filter((n) => n !== "restart").map((n) => <p key={n} className="notice danger">{n}</p>)}
-        {notes.includes("restart") && <p className="notice">{tr(L("Restart Hubkeep to use the new port, then reinstall the hooks and the MCP server.", "Redémarre Hubkeep pour utiliser le nouveau port, puis réinstalle les hooks et le serveur MCP."))}</p>}
+        {notes.includes("restart") && <p className="notice">{tr(L("Restart Hubkeep to use the new port. The hooks follow on their own; update the MCP command in Claude Code.", "Redémarre Hubkeep pour utiliser le nouveau port. Les hooks suivent tout seuls ; mets à jour la commande MCP dans Claude Code."))}</p>}
 
         {section === "appearance" && (
           <>
@@ -99,7 +113,7 @@ export function SettingsPage({ settings, onChange, tab }: { settings: Settings; 
             ))}
             {select("language", L("Language", "Langue"), [["fr", L("Français", "Français")], ["en", L("English", "English")]], L("Also used by the assistant, summaries and recaps.", "Utilisée aussi par l'assistant, les résumés et les récaps."))}
             {select("density", L("Density", "Densité"), [["comfortable", L("Comfortable", "Confortable")], ["compact", L("Compact", "Compacte")]])}
-            {num("font_size", L("Text size (px)", "Taille du texte (px)"), undefined, 11, 20)}
+            {slide("font_size", L("Text size", "Taille du texte"), { min: 11, max: 20, unit: L("px", "px") })}
           </>
         )}
 
@@ -113,7 +127,9 @@ export function SettingsPage({ settings, onChange, tab }: { settings: Settings; 
           </>
         )}
 
-        {section === "integration" && <IntegrationSection s={s} set={set} tr={tr} field={field} num={num} text={text} list={list} toggle={toggle} />}
+        {section === "integration" && <IntegrationSection s={s} set={set} tr={tr} field={field} slide={slide} text={text} list={list} toggle={toggle} />}
+
+        {section === "mcp" && <McpSection s={s} set={set} tr={tr} toggle={toggle} />}
 
         {section === "agents" && (
           <>
@@ -121,11 +137,11 @@ export function SettingsPage({ settings, onChange, tab }: { settings: Settings; 
             {text("shell", L("WSL shell", "Shell WSL"), L("Used to run claude (zsh, bash…).", "Sert à lancer claude (zsh, bash…)."), true)}
             {field(L("Resume command", "Commande de reprise"), <textarea className="mono" rows={3} value={s.resume_command} onChange={(e) => set("resume_command", e.target.value)} />, L("Variables: {distro} {cwd} {shell} {session} {title}", "Variables : {distro} {cwd} {shell} {session} {title}"))}
             {field(L("Launch-from-ticket command", "Commande de lancement depuis un ticket"), <textarea className="mono" rows={3} value={s.launch_command} onChange={(e) => set("launch_command", e.target.value)} />, L("Variables: {distro} {cwd} {shell} {prompt_file} {title}", "Variables : {distro} {cwd} {shell} {prompt_file} {title}"))}
-            {num("stale_minutes", L("Minutes before a silent session counts as inactive", "Minutes avant qu'une session silencieuse soit considérée inactive"), undefined, 1, 1440)}
+            {slide("stale_minutes", L("Inactive after", "Inactive après"), { min: 5, max: 240, step: 5, unit: L("min", "min") }, L("A session that sends nothing for this long counts as inactive.", "Une session silencieuse depuis ce délai est considérée inactive."))}
           </>
         )}
 
-        {section === "assistant" && <AssistantSection s={s} set={set} tr={tr} field={field} num={num} toggle={toggle} />}
+        {section === "assistant" && <AssistantSection s={s} set={set} tr={tr} field={field} slide={slide} toggle={toggle} />}
 
         {section === "notifications" && (
           <>
@@ -140,9 +156,9 @@ export function SettingsPage({ settings, onChange, tab }: { settings: Settings; 
           <>
             <h2>{tr(L("Recaps & health", "Récaps et santé"))}</h2>
             {select("recap", L("Automatic recap", "Récap automatique"), [["off", L("Off", "Désactivé")], ["daily", L("Daily", "Quotidien")], ["weekly", L("Weekly", "Hebdomadaire")]], L("Uses the Claude API.", "Utilise l'API Claude."))}
-            {num("recap_hour", L("Recap time (hour)", "Heure du récap"), undefined, 0, 23)}
-            {num("health_interval_min", L("Project health refresh (minutes, 0 = off)", "Actualisation de l'état des projets (minutes, 0 = désactivé)"), L("Runs git and gh in WSL for each project.", "Lance git et gh dans WSL pour chaque projet."), 0, 1440)}
-            {num("dormant_days", L("Days without commit before a project is dormant", "Jours sans commit avant qu'un projet soit en sommeil"), undefined, 1, 365)}
+            {slide("recap_hour", L("Recap time", "Heure du récap"), { min: 0, max: 23, unit: L("h", "h") })}
+            {slide("health_interval_min", L("Project health refresh", "Actualisation de l'état des projets"), { min: 0, max: 240, step: 5, unit: L("min", "min") }, L("Runs git and gh in WSL for each project. 0 = off.", "Lance git et gh dans WSL pour chaque projet. 0 = désactivé."))}
+            {slide("dormant_days", L("Dormant after", "En sommeil après"), { min: 1, max: 60, unit: L("days", "jours") }, L("Days without a commit before an active project is marked dormant.", "Jours sans commit avant qu'un projet actif soit marqué en sommeil."))}
           </>
         )}
 
@@ -159,30 +175,35 @@ type Common = {
   set: <K extends keyof Settings>(k: K, v: Settings[K]) => void;
   tr: (x: Txt) => string;
   field?: (label: Txt, control: ReactNode, help?: Txt) => ReactNode;
-  num?: (k: keyof Settings, label: Txt, help?: Txt, min?: number, max?: number) => ReactNode;
+  slide?: (k: keyof Settings, label: Txt, o: { min: number; max: number; step?: number; unit?: Txt; format?: (n: number) => string }, help?: Txt) => ReactNode;
   text?: (k: keyof Settings, label: Txt, help?: Txt, mono?: boolean) => ReactNode;
   list?: (k: "roots" | "group_folders" | "ignored_folders", label: Txt, help?: Txt) => ReactNode;
   toggle: (k: keyof Settings, label: Txt, help?: Txt) => ReactNode;
 };
 
-function Copyable({ value }: { value: string }) {
+const copy = (value: string, done: string) => navigator.clipboard.writeText(value).then(() => toast(done), () => toast(document.documentElement.lang === "en" ? "Could not copy" : "Copie impossible", true));
+
+function Copyable({ value, done }: { value: string; done: string }) {
   return (
     <div className="copyable">
       <code>{value}</code>
-      <button className="icon-btn" onClick={() => navigator.clipboard.writeText(value)} aria-label="copy"><Copy size={14} /></button>
+      <button className="icon-btn" onClick={() => copy(value, done)} aria-label="copy"><Copy size={14} /></button>
     </div>
   );
 }
 
-function IntegrationSection({ tr, num, text, list, toggle }: Common) {
+function IntegrationSection({ s, tr, slide, text, list, toggle }: Common) {
   const [info, setInfo] = useState<Integration | null>(null);
-  const [msg, setMsg] = useState<string | null>(null);
   const a = useAction();
   const refresh = () => api.integration().then(setInfo);
   useEffect(() => {
     refresh();
   }, []);
-  const act = (fn: () => Promise<string | number | void>) => a.run(async () => { const r = await fn(); setMsg(r === undefined ? "OK" : String(r)); await refresh(); });
+  // hooks are written in the background after a toggle: read the status again once it is done
+  useEffect(() => {
+    const id = window.setTimeout(refresh, 800);
+    return () => clearTimeout(id);
+  }, [s.hooks_enabled]);
   const ok = (b: boolean) => (b ? <CheckCircle2 size={16} className="ok" /> : <XCircle size={16} className="ko" />);
 
   return (
@@ -191,27 +212,25 @@ function IntegrationSection({ tr, num, text, list, toggle }: Common) {
       {info && (
         <div className="panel status-panel">
           <div className="row gap">{ok(!!info.wsl.distro)} WSL : <strong>{info.wsl.distro || info.wsl.error || "—"}</strong> <span className="muted mono small">{info.wsl.home}</span>
-            <button className="btn small ghost" onClick={() => act(api.redetectWsl)}><RotateCcw size={13} /></button></div>
-          <div className="row gap">{ok(!info.server_error)} {tr(L("Local server", "Serveur local"))} : <span className="mono">127.0.0.1:{info.port}</span> {info.server_error && <span className="ko small">{info.server_error}</span>}</div>
-          <div className="row gap">{ok(info.hooks_installed)} {tr(L("Claude Code hooks", "Hooks Claude Code"))}</div>
-          <div className="row gap wrap">
-            <button className="btn primary" disabled={a.busy} onClick={() => act(api.installHooks)}>{tr(L("Install hooks", "Installer les hooks"))}</button>
-            <button className="btn" disabled={a.busy} onClick={() => act(api.registerMcp)}>{a.busy && <Spinner />} {tr(L("Register MCP server", "Enregistrer le serveur MCP"))}</button>
-            <button className="btn" disabled={a.busy} onClick={() => act(api.importProjects)}>{tr(L("Import projects", "Importer les projets"))}</button>
-            <button className="btn ghost danger" disabled={a.busy || !info.hooks_installed} onClick={() => act(api.uninstallHooks)}>{tr(L("Remove hooks", "Retirer les hooks"))}</button>
-          </div>
-          {msg && <pre className="output">{msg}</pre>}
+            <button className="btn small ghost" disabled={a.busy} onClick={() => a.run(async () => { await api.redetectWsl(); await refresh(); })} aria-label={tr(L("Detect WSL again", "Redétecter WSL"))}><RotateCcw size={13} /></button></div>
+          <div className="row gap">{ok(!info.server_error)} <span className="nowrap">{tr(L("Local server", "Serveur local"))} :</span> <span className="mono">127.0.0.1:{info.port}</span> {info.server_error && <span className="ko small">{info.server_error}</span>}</div>
+          <div className="row gap">{ok(info.hooks_installed)} {tr(L("Claude Code hooks", "Hooks Claude Code"))} {s.hooks_enabled && !info.hooks_installed && <span className="muted small">{tr(L("installed as soon as WSL is detected", "installés dès que WSL est détecté"))}</span>}</div>
           <ErrorLine error={a.error} />
-          <details>
-            <summary>{tr(L("Manual setup", "Installation manuelle"))}</summary>
-            <p className="muted small">{tr(L("MCP server URL (HTTP transport):", "URL du serveur MCP (transport HTTP) :"))}</p>
-            <Copyable value={info.mcp_url} />
-            <p className="muted small">{tr(L("Hook command for SessionStart, UserPromptSubmit, Notification, Stop and SessionEnd:", "Commande de hook pour SessionStart, UserPromptSubmit, Notification, Stop et SessionEnd :"))}</p>
-            <Copyable value={info.hook_command} />
-          </details>
         </div>
       )}
-      {num!("port", L("Local server port", "Port du serveur local"), L("Restart needed after a change.", "Redémarrage nécessaire après un changement."), 1024, 65535)}
+
+      <h3>{tr(L("Hooks", "Hooks"))}</h3>
+      {toggle("hooks_enabled", L("Track Claude Code sessions (hooks)", "Suivre les sessions Claude Code (hooks)"), L("Hubkeep adds its hooks to ~/.claude/settings.json in WSL (a backup is kept) and removes them when you turn this off. They feed the live dashboard and the notifications.", "Hubkeep ajoute ses hooks dans ~/.claude/settings.json côté WSL (une sauvegarde est gardée) et les retire quand tu désactives. Ils alimentent le tableau de bord en direct et les notifications."))}
+      {info && (
+        <details>
+          <summary>{tr(L("Hook command", "Commande des hooks"))}</summary>
+          <p className="muted small">{tr(L("Used for SessionStart, UserPromptSubmit, Notification, Stop and SessionEnd:", "Utilisée pour SessionStart, UserPromptSubmit, Notification, Stop et SessionEnd :"))}</p>
+          <Copyable value={info.hook_command} done={tr(L("Hook command copied", "Commande des hooks copiée"))} />
+        </details>
+      )}
+
+      <h3>{tr(L("Server and projects", "Serveur et projets"))}</h3>
+      {slide!("port", L("Local server port", "Port du serveur local"), { min: 1024, max: 65535 }, L("Restart needed after a change. The MCP address follows the port.", "Redémarrage nécessaire après un changement. L'adresse MCP suit le port."))}
       {text!("wsl_distro", L("WSL distribution", "Distribution WSL"), L("Empty = default distribution.", "Vide = distribution par défaut."), true)}
       {list!("roots", L("Project roots (WSL paths, one per line)", "Dossiers racines des projets (chemins WSL, un par ligne)"), L("A session started anywhere under a root is attached to that root's first-level folder. Windows drives are under /mnt/<letter>.", "Une session lancée sous une racine est rattachée au dossier de premier niveau. Les disques Windows sont sous /mnt/<lettre>."))}
       {list!("group_folders", L("Group folders", "Dossiers de regroupement"), L("Folders that contain projects instead of being one (e.g. School).", "Dossiers qui contiennent des projets au lieu d'en être un (ex. Epitech)."))}
@@ -221,7 +240,90 @@ function IntegrationSection({ tr, num, text, list, toggle }: Common) {
   );
 }
 
-function AssistantSection({ s, set, tr, field, num, toggle }: Common) {
+// what each MCP tool lets an agent do, shown next to its switch; tools missing here fall back to their English description
+const MCP_TOOL_INFO: Record<string, [write: boolean, label: Txt]> = {
+  list_projects: [false, L("List projects with their status, open items and active agents", "Lister les projets avec leur état, tickets ouverts et agents actifs")],
+  get_project_context: [false, L("Read a project's backlog and recent sessions", "Lire le backlog et les sessions récentes d'un projet")],
+  list_items: [false, L("Search tickets across projects", "Chercher dans les tickets de tous les projets")],
+  get_item: [false, L("Read a ticket with its plan and screenshots", "Lire un ticket avec son plan et ses captures")],
+  list_labels: [false, L("List the labels in use", "Lister les étiquettes utilisées")],
+  list_events: [false, L("Read the event log", "Lire le journal des événements")],
+  get_inbox: [false, L("Read the inbox notes to triage", "Lire les notes de la boîte de réception à trier")],
+  report_task: [true, L("Report the current task of a session (live dashboard)", "Indiquer la tâche en cours d'une session (tableau de bord en direct)")],
+  add_item: [true, L("Create tickets", "Créer des tickets")],
+  update_item: [true, L("Edit tickets (status, priority, labels, move…)", "Modifier les tickets (statut, priorité, étiquettes, déplacement…)")],
+  set_plan: [true, L("Write a ticket's plan", "Écrire le plan d'un ticket")],
+  list_sessions: [false, L("See which agents work where, on what, and what they claimed", "Voir quels agents travaillent où, sur quoi, et ce qu'ils ont pris")],
+  get_project_health: [false, L("Read a project's git health (branch, changes, PRs)", "Lire l'état git d'un projet (branche, modifs, PR)")],
+  list_recaps: [false, L("Read the daily/weekly recaps", "Lire les récaps quotidiens et hebdomadaires")],
+  claim_item: [true, L("Claim or release a ticket so other agents see it is taken", "Prendre ou rendre un ticket pour que les autres agents le voient pris")],
+  notify_user: [true, L("Send you a message (notification panel and Windows notification)", "T'envoyer un message (panneau de notifications et notification Windows)")],
+  add_comment: [true, L("Comment on tickets", "Commenter les tickets")],
+  delete_item: [true, L("Delete tickets permanently (off by default)", "Supprimer définitivement des tickets (désactivé par défaut)")],
+  update_project: [true, L("Edit a project's name, description, status, links", "Modifier le nom, la description, le statut et les liens d'un projet")],
+  register_project: [true, L("Register a new project", "Enregistrer un nouveau projet")],
+};
+
+function McpSection({ s, set, tr, toggle }: Common) {
+  const [info, setInfo] = useState<Integration | null>(null);
+  const [tools, setTools] = useState<{ name: string; description: string }[]>([]);
+  useEffect(() => {
+    api.integration().then(setInfo);
+    api.mcpTools().then(setTools);
+  }, []);
+  const off = s.mcp_disabled_tools;
+  const allow = (name: string, on: boolean) => set("mcp_disabled_tools", on ? off.filter((x) => x !== name) : [...off, name]);
+  const isWrite = (name: string) => MCP_TOOL_INFO[name]?.[0] ?? true;
+  const group = (write: boolean, title: Txt) => (
+    <>
+      <h3>{tr(title)}</h3>
+      {tools.filter((t) => isWrite(t.name) === write).map((t) => (
+        <div key={t.name} className="setting">
+          <div>
+            <div className="setting-label mono">{t.name}</div>
+            <div className="muted small">{MCP_TOOL_INFO[t.name] ? tr(MCP_TOOL_INFO[t.name][1]) : t.description}</div>
+          </div>
+          <div className="setting-control">
+            <input type="checkbox" className="switch" checked={!off.includes(t.name)} onChange={(e) => allow(t.name, e.target.checked)} aria-label={t.name} />
+          </div>
+        </div>
+      ))}
+    </>
+  );
+  const mcpAdd = info && `claude mcp add --scope user --transport http hubkeep ${info.mcp_url}`;
+  const mcpJson = info && JSON.stringify({ mcpServers: { hubkeep: { type: "http", url: info.mcp_url } } }, null, 2);
+  return (
+    <>
+      <h2>{tr(L("MCP server", "Serveur MCP"))}</h2>
+      {toggle("mcp_enabled", L("Enable the MCP server", "Activer le serveur MCP"), L("Lets your agents report their task, read the backlog and create tickets. You connect it yourself in Claude Code.", "Permet à tes agents d'indiquer leur tâche, de lire le backlog et de créer des tickets. Tu le connectes toi-même dans Claude Code."))}
+      {s.mcp_enabled && info && (
+        <div className="panel status-panel">
+          <p className="muted small">{tr(L("In a WSL terminal, run once:", "Dans un terminal WSL, lance une fois :"))}</p>
+          <Copyable value={mcpAdd!} done={tr(L("Command copied", "Commande copiée"))} />
+          <p className="muted small">{tr(L("Or add it to an .mcp.json / MCP config file:", "Ou ajoute-le à un fichier .mcp.json / de config MCP :"))}</p>
+          <pre className="output mono">{mcpJson}</pre>
+          <div className="row gap"><button className="btn small ghost" onClick={() => copy(mcpJson!, tr(L("JSON copied", "JSON copié")))}><Copy size={13} /> {tr(L("Copy JSON", "Copier le JSON"))}</button></div>
+          <p className="muted small">{tr(L("Check it with /mcp inside Claude Code. The address changes if you change the port.", "Vérifie avec /mcp dans Claude Code. L'adresse change si tu changes le port."))}</p>
+        </div>
+      )}
+
+      {s.mcp_enabled && tools.length > 0 && (
+        <>
+          <div className="row gap">
+            <span className="muted small">{tr(L(`${tools.length - off.filter((x) => tools.some((t) => t.name === x)).length} of ${tools.length} tools allowed. A disabled tool is hidden from agents and refused if called.`, `${tools.length - off.filter((x) => tools.some((t) => t.name === x)).length} outils autorisés sur ${tools.length}. Un outil désactivé est caché aux agents et refusé s'il est appelé.`))}</span>
+            <span style={{ flex: 1 }} />
+            <button className="btn small ghost" onClick={() => set("mcp_disabled_tools", [])}>{tr(L("Allow all", "Tout autoriser"))}</button>
+            <button className="btn small ghost" onClick={() => set("mcp_disabled_tools", tools.filter((t) => isWrite(t.name)).map((t) => t.name))}>{tr(L("Read only", "Lecture seule"))}</button>
+          </div>
+          {group(false, L("Read tools", "Outils de lecture"))}
+          {group(true, L("Write tools", "Outils d'écriture"))}
+        </>
+      )}
+    </>
+  );
+}
+
+function AssistantSection({ s, set, tr, field, slide, toggle }: Common) {
   const lang = useLang();
   const [hasKey, setHasKey] = useState(false);
   const [key, setKey] = useState("");
@@ -231,11 +333,9 @@ function AssistantSection({ s, set, tr, field, num, toggle }: Common) {
     api.hasApiKey().then(setHasKey);
     api.usage().then(setUsage);
   }, []);
+  // keep a model typed in an older version selectable
   const modelSelect = (k: "model" | "summary_model") => (
-    <>
-      <input className="mono" list="models" value={s[k]} onChange={(e) => set(k, e.target.value)} />
-      <datalist id="models">{MODELS.map((m) => <option key={m} value={m} />)}</datalist>
-    </>
+    <Select value={s[k]} options={[...new Set([...MODELS, s[k]])].map((m) => ({ value: m, label: <span className="mono">{m}</span> }))} onChange={(v) => set(k, v)} />
   );
   const days = [...usage].reverse();
   const max = Math.max(1, ...days.map((d) => d.input_tokens + d.output_tokens));
@@ -255,12 +355,10 @@ function AssistantSection({ s, set, tr, field, num, toggle }: Common) {
       {field!(L("Assistant model", "Modèle de l'assistant"), modelSelect("model"))}
       {field!(L("Model for summaries and recaps", "Modèle des résumés et récaps"), modelSelect("summary_model"))}
       {field!(L("Effort", "Effort"), (
-        <select value={s.effort} onChange={(e) => set("effort", e.target.value)}>
-          {["low", "medium", "high", "xhigh", "max"].map((v) => <option key={v} value={v}>{v}</option>)}
-        </select>
+        <Select value={s.effort} label="effort" options={["low", "medium", "high", "xhigh", "max"].map((v) => ({ value: v, label: v }))} onChange={(v) => set("effort", v)} />
       ), L("Higher effort thinks more and costs more.", "Plus d'effort réfléchit davantage et coûte plus."))}
       {toggle("auto_summarize", L("Summarize each session when it ends", "Résumer chaque session à sa fin"))}
-      {num!("daily_token_cap", L("Daily token cap (0 = unlimited)", "Plafond quotidien de tokens (0 = illimité)"), undefined, 0)}
+      {slide!("daily_token_cap", L("Daily token cap", "Plafond quotidien de tokens"), { min: 0, max: 10_000_000, step: 100_000, unit: L("tokens", "tokens"), format: (n) => compact(n, lang) }, L("0 = unlimited.", "0 = illimité."))}
       {field!(L("Custom instructions", "Instructions personnalisées"), <textarea rows={4} value={s.assistant_instructions} onChange={(e) => set("assistant_instructions", e.target.value)} />, L("Added to the assistant's instructions (conventions, ticket style…).", "Ajoutées aux consignes de l'assistant (conventions, style des tickets…)."))}
       <h3>{tr(L("Token usage, last 30 days", "Tokens consommés, 30 derniers jours"))}</h3>
       {days.length === 0 ? <p className="muted">—</p> : (

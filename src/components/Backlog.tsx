@@ -1,10 +1,13 @@
-import { Bot, Bug, CheckSquare, Lightbulb, Paperclip, Play, Plus, StickyNote, Trash2, TrendingUp, Wand2 } from "lucide-react";
-import { useEffect, useState, type ReactElement } from "react";
-import { api, type Item, type Upload } from "../lib/api";
+import { Bot, Bug, Hand, MessageSquare, Send, User, CalendarDays, CheckCircle2, CheckSquare, CircleDot, CircleSlash, Columns3, FileText, Lightbulb, List, Loader2, Paperclip, Play, Plus, StickyNote, Tag, Trash2, TrendingUp, Wand2, X } from "lucide-react";
+import { useEffect, useMemo, useState, type ReactElement } from "react";
+import { api, type Comment, type Item, type Upload } from "../lib/api";
 import { useAction, useLive } from "../lib/hooks";
-import { useT, type Key } from "../lib/i18n";
+import { timeAgo } from "../lib/format";
+import { useLang, useT, type Key } from "../lib/i18n";
+import { RichMarkdown } from "./Readme";
 import { FileDropZone } from "./Capture";
-import { ErrorLine, Markdown, Modal, Spinner } from "./ui";
+import { Select } from "./controls";
+import { ErrorLine, Modal, projectHue, Spinner } from "./ui";
 
 export const KIND_ICON: Record<Item["kind"], ReactElement> = {
   idea: <Lightbulb size={14} />,
@@ -16,6 +19,63 @@ export const KIND_ICON: Record<Item["kind"], ReactElement> = {
 const KINDS: Item["kind"][] = ["idea", "bug", "improvement", "task", "note"];
 const PRIORITIES: Item["priority"][] = ["low", "medium", "high"];
 const STATUSES: Item["status"][] = ["inbox", "todo", "doing", "done", "wontfix"];
+const OPEN: Item["status"][] = ["inbox", "todo", "doing"];
+
+export const STATUS_ICON: Record<Item["status"], ReactElement> = {
+  inbox: <FileText size={16} />,
+  todo: <CircleDot size={16} />,
+  doing: <Loader2 size={16} />,
+  done: <CheckCircle2 size={16} />,
+  wontfix: <CircleSlash size={16} />,
+};
+
+// starting points offered on an empty body, per kind
+const TEMPLATES: Partial<Record<Item["kind"], [string, string]>> = {
+  bug: ["## Steps to reproduce\n1. \n\n## Expected\n\n## Actual\n\n## Notes\n", "## Étapes pour reproduire\n1. \n\n## Attendu\n\n## Obtenu\n\n## Notes\n"],
+  idea: ["## Why\n\n## What\n\n## Open questions\n- [ ] ", "## Pourquoi\n\n## Quoi\n\n## Questions ouvertes\n- [ ] "],
+  improvement: ["## Today\n\n## Better\n\n## Done when\n- [ ] ", "## Aujourd'hui\n\n## Mieux\n\n## Terminé quand\n- [ ] "],
+  task: ["## Checklist\n- [ ] \n- [ ] ", "## Checklist\n- [ ] \n- [ ] "],
+};
+
+export function LabelChip({ name, onRemove }: { name: string; onRemove?: () => void }) {
+  return (
+    <span className="label-chip" style={{ "--h": projectHue(name) } as React.CSSProperties}>
+      {name}
+      {onRemove && <button type="button" onClick={onRemove} aria-label={`remove ${name}`}><X size={11} /></button>}
+    </span>
+  );
+}
+
+function dueState(due: string | null, status: Item["status"]) {
+  if (!due || !OPEN.includes(status)) return "";
+  const days = (new Date(due + "T23:59:59").getTime() - Date.now()) / 86_400_000;
+  return days < 0 ? "overdue" : days < 3 ? "soon" : "";
+}
+
+/** Labels: type and Enter (or comma) to add, suggestions from labels already used. */
+function LabelPicker({ value, onChange, known }: { value: string[]; onChange: (v: string[]) => void; known: string[] }) {
+  const t = useT();
+  const [text, setText] = useState("");
+  const add = (l: string) => {
+    const v = l.trim().toLowerCase().slice(0, 40);
+    if (v && !value.includes(v)) onChange([...value, v]);
+    setText("");
+  };
+  const suggestions = known.filter((k) => !value.includes(k) && k.includes(text.trim().toLowerCase())).slice(0, 8);
+  return (
+    <div className="label-picker">
+      <div className="label-list">
+        {value.map((l) => <LabelChip key={l} name={l} onRemove={() => onChange(value.filter((x) => x !== l))} />)}
+        {value.length === 0 && <span className="muted small">{t("noLabels")}</span>}
+      </div>
+      <input value={text} placeholder={t("addLabel")} onChange={(e) => setText(e.target.value.replace(",", ""))}
+        onKeyDown={(e) => { if (e.key === "Enter" || e.key === ",") { e.preventDefault(); add(text); } else if (e.key === "Backspace" && !text && value.length) onChange(value.slice(0, -1)); }} />
+      {suggestions.length > 0 && (
+        <div className="label-suggest">{suggestions.map((k) => <button type="button" key={k} onClick={() => add(k)}><LabelChip name={k} /></button>)}</div>
+      )}
+    </div>
+  );
+}
 
 export function ItemCard({ item, onOpen, showProject }: { item: Item; onOpen: () => void; showProject?: boolean }) {
   const t = useT();
@@ -26,7 +86,9 @@ export function ItemCard({ item, onOpen, showProject }: { item: Item; onOpen: ()
         {item.priority === "high" && <span className="prio-tag">{t("high")}</span>}
       </div>
       <div className="item-title">{item.title}</div>
+      {item.labels.length > 0 && <div className="label-list">{item.labels.map((l) => <LabelChip key={l} name={l} />)}</div>}
       <div className="item-meta">
+        {item.due_date && <span className={`due ${dueState(item.due_date, item.status)}`}><CalendarDays size={12} /> {item.due_date}</span>}
         {showProject && item.project_name && <span>{item.project_name}</span>}
         {item.plan && <span><Wand2 size={12} /> {t("plan")}</span>}
         {item.attachments.length > 0 && <span><Paperclip size={12} /> {item.attachments.length}</span>}
@@ -49,101 +111,227 @@ function Thumb({ id, name, onDelete }: { id: number; name: string; onDelete: () 
   );
 }
 
-export function ItemModal({ item, onClose }: { item: Item; onClose: () => void }) {
+type Draft = { title: string; body: string; kind: Item["kind"]; priority: Item["priority"]; status: Item["status"]; labels: string[]; due_date: string; plan: string };
+
+/** Issue editor, GitHub style: title and markdown body on the left, metadata on the right. No `item` = new issue. */
+export function ItemModal({ item, projectId, initialStatus, known = [], onClose }: { item?: Item; projectId?: number | null; initialStatus?: Item["status"]; known?: string[]; onClose: () => void }) {
   const t = useT();
-  const [draft, setDraft] = useState({ title: item.title, body: item.body, kind: item.kind, priority: item.priority, status: item.status, plan: item.plan ?? "" });
+  const lang = useLang();
+  const [draft, setDraft] = useState<Draft>({
+    title: item?.title ?? "", body: item?.body ?? "", kind: item?.kind ?? "task", priority: item?.priority ?? "medium",
+    status: item?.status ?? initialStatus ?? "todo", labels: item?.labels ?? [], due_date: item?.due_date ?? "", plan: item?.plan ?? "",
+  });
+  const [tab, setTab] = useState<"write" | "preview">(item?.body ? "preview" : "write");
   const [editPlan, setEditPlan] = useState(false);
   const [files, setFiles] = useState<Upload[]>([]);
   const { busy, error, run } = useAction();
-  const live = useLive(() => api.listItems(item.project_id).then((all) => all.find((i) => i.id === item.id) ?? item), [item.id]);
+  const live = useLive(() => (item ? api.listItems(item.project_id).then((all) => all.find((i) => i.id === item.id) ?? item) : Promise.resolve(null)), [item?.id]);
   const current = live.data ?? item;
+  const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setDraft((d) => ({ ...d, [k]: v }));
+  const template = TEMPLATES[draft.kind]?.[lang === "en" ? 0 : 1];
 
   useEffect(() => {
-    if (current.plan !== null && !editPlan) setDraft((d) => ({ ...d, plan: current.plan ?? "" }));
-  }, [current.plan, editPlan]);
+    if (current?.plan != null && !editPlan) set("plan", current.plan);
+  }, [current?.plan, editPlan]);
 
   const save = () =>
     run(async () => {
-      await api.tool("update_item", { id: item.id, title: draft.title, body: draft.body, kind: draft.kind, priority: draft.priority, status: draft.status });
-      if (draft.plan.trim() && draft.plan !== (current.plan ?? "")) await api.tool("set_plan", { item_id: item.id, plan: draft.plan });
-      for (const f of files) await api.addAttachment(item.id, f);
+      const fields = { title: draft.title, body: draft.body, kind: draft.kind, priority: draft.priority, status: draft.status, labels: draft.labels, due_date: draft.due_date };
+      let id = item?.id;
+      if (id === undefined) {
+        const out = await api.tool("add_item", { project: projectId, ...fields });
+        id = Number(out.match(/#(\d+)/)?.[1]);
+      } else {
+        await api.tool("update_item", { id, ...fields });
+      }
+      if (draft.plan.trim() && draft.plan !== (current?.plan ?? "")) await api.tool("set_plan", { item_id: id, plan: draft.plan });
+      for (const f of files) await api.addAttachment(id, f);
       onClose();
     });
 
   return (
     <Modal
       wide
-      title={<span className="row gap">{KIND_ICON[draft.kind]} #{item.id}</span>}
+      title={item ? <span className="row gap"><span className={`status-ico st-${item.status}`}>{STATUS_ICON[item.status]}</span> {t("issue")} #{item.id}</span> : t("newIssue")}
       onClose={onClose}
       footer={
         <>
-          <button className="btn ghost danger" onClick={() => confirm(t("confirmDelete")) && run(async () => { await api.deleteItem(item.id); onClose(); })}>
-            <Trash2 size={15} /> {t("delete")}
-          </button>
+          {item && (
+            <button className="btn ghost danger" onClick={() => confirm(t("confirmDelete")) && run(async () => { await api.deleteItem(item.id); onClose(); })}>
+              <Trash2 size={15} /> {t("delete")}
+            </button>
+          )}
           <div className="grow" />
-          {item.project_id && (
+          {item?.project_id && (
             <button className="btn" disabled={busy} onClick={() => run(() => api.launchItem(item.id))}>
               <Play size={15} /> {t("launchAgent")}
             </button>
           )}
           <button className="btn primary" disabled={busy || !draft.title.trim()} onClick={save}>
-            {busy && <Spinner />} {t("save")}
+            {busy && <Spinner />} {item ? t("save") : t("create")}
           </button>
         </>
       }
     >
-      <input className="title-input" value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} placeholder={t("title")} />
-      <div className="row gap wrap">
-        <label className="field inline">
-          <span>{t("kind")}</span>
-          <select value={draft.kind} onChange={(e) => setDraft({ ...draft, kind: e.target.value as Item["kind"] })}>
-            {KINDS.map((k) => <option key={k} value={k}>{t(k)}</option>)}
-          </select>
-        </label>
-        <label className="field inline">
-          <span>{t("priority")}</span>
-          <select value={draft.priority} onChange={(e) => setDraft({ ...draft, priority: e.target.value as Item["priority"] })}>
-            {PRIORITIES.map((k) => <option key={k} value={k}>{t(k)}</option>)}
-          </select>
-        </label>
-        <label className="field inline">
-          <span>{t("status")}</span>
-          <select value={draft.status} onChange={(e) => setDraft({ ...draft, status: e.target.value as Item["status"] })}>
-            {STATUSES.map((k) => <option key={k} value={k}>{t(k as Key)}</option>)}
-          </select>
-        </label>
-      </div>
-      <label className="field">
-        <span>{t("details")}</span>
-        <textarea rows={6} value={draft.body} onChange={(e) => setDraft({ ...draft, body: e.target.value })} />
-      </label>
-      <div className="section-head">
-        <h3>{t("plan")}</h3>
-        <div className="row gap">
-          <button className="btn small ghost" onClick={() => setEditPlan(!editPlan)}>{t("edit")}</button>
-          <button className="btn small" disabled={busy} onClick={() => run(() => api.planItem(item.id))}>
-            {busy ? <Spinner /> : <Bot size={14} />} {t("generatePlan")}
-          </button>
+      <div className="issue-editor">
+        <div className="issue-main">
+          <input className="title-input" autoFocus={!item} value={draft.title} onChange={(e) => set("title", e.target.value)} placeholder={t("title")} />
+          {item && <span className="muted small">{t("openedAgo", { t: timeAgo(item.created_at, lang) })} · {t("updatedAgo", { t: timeAgo(item.updated_at, lang) })}</span>}
+          <div className="md-editor">
+            <div className="md-tabs">
+              <button type="button" className={tab === "write" ? "on" : ""} onClick={() => setTab("write")}>{t("write")}</button>
+              <button type="button" className={tab === "preview" ? "on" : ""} onClick={() => setTab("preview")}>{t("preview")}</button>
+              <span className="grow" />
+              {template && !draft.body.trim() && <button type="button" className="btn small ghost" onClick={() => { set("body", template); setTab("write"); }}><FileText size={13} /> {t("useTemplate")}</button>}
+            </div>
+            {tab === "write" ? (
+              <textarea rows={12} value={draft.body} placeholder={t("bodyPlaceholder")} onChange={(e) => set("body", e.target.value)} />
+            ) : (
+              <div className="md-preview">{draft.body.trim() ? <RichMarkdown text={draft.body} projectId={projectId ?? item?.project_id ?? undefined} /> : <p className="muted">{t("nothingToPreview")}</p>}</div>
+            )}
+          </div>
+          {item && (
+            <>
+              <div className="section-head">
+                <h3><Wand2 size={15} /> {t("plan")}</h3>
+                <div className="row gap">
+                  <button className="btn small ghost" onClick={() => setEditPlan(!editPlan)}>{t("edit")}</button>
+                  <button className="btn small" disabled={busy} onClick={() => run(() => api.planItem(item.id))}>
+                    {busy ? <Spinner /> : <Bot size={14} />} {t("generatePlan")}
+                  </button>
+                </div>
+              </div>
+              {editPlan ? (
+                <textarea rows={8} value={draft.plan} onChange={(e) => set("plan", e.target.value)} />
+              ) : current?.plan ? (
+                <div className="plan-box"><RichMarkdown text={current.plan} /></div>
+              ) : (
+                <p className="muted">{t("noPlan")}</p>
+              )}
+            </>
+          )}
+          <h3><Paperclip size={15} /> {t("attachments")}</h3>
+          {current && current.attachments.length > 0 && (
+            <div className="thumbs">
+              {current.attachments.map((a) => (
+                <Thumb key={a.id} id={a.id} name={a.file_name} onDelete={() => run(() => api.deleteAttachment(a.id))} />
+              ))}
+            </div>
+          )}
+          <FileDropZone files={files} setFiles={setFiles} />
+          {item && <Comments itemId={item.id} projectId={item.project_id} />}
+          <ErrorLine error={error} />
         </div>
+
+        <aside className="issue-side">
+          {current?.claimed_by && <div className="claimed-note"><Hand size={14} /> {t("claimedByAgent")}</div>}
+          <div className="side-block">
+            <span className="side-label">{t("status")}</span>
+            <Select value={draft.status} label={t("status")} options={STATUSES.map((k) => ({ value: k, label: <span className={`row gap st-${k}`}>{STATUS_ICON[k]} {t(k as Key)}</span> }))} onChange={(v) => set("status", v)} />
+          </div>
+          <div className="side-block">
+            <span className="side-label">{t("kind")}</span>
+            <div className="pick-grid">
+              {KINDS.map((k) => (
+                <button type="button" key={k} className={`pick kind-${k} ${draft.kind === k ? "on" : ""}`} onClick={() => set("kind", k)}>{KIND_ICON[k]} {t(k)}</button>
+              ))}
+            </div>
+          </div>
+          <div className="side-block">
+            <span className="side-label">{t("priority")}</span>
+            <div className="seg-pick">
+              {PRIORITIES.map((k) => (
+                <button type="button" key={k} className={`pick prio-${k} ${draft.priority === k ? "on" : ""}`} onClick={() => set("priority", k)}><i /> {t(k)}</button>
+              ))}
+            </div>
+          </div>
+          <div className="side-block">
+            <span className="side-label"><Tag size={13} /> {t("labels")}</span>
+            <LabelPicker value={draft.labels} onChange={(v) => set("labels", v)} known={known} />
+          </div>
+          <div className="side-block">
+            <span className="side-label"><CalendarDays size={13} /> {t("dueDate")}</span>
+            <div className="row gap">
+              <input type="date" value={draft.due_date} onChange={(e) => set("due_date", e.target.value)} />
+              {draft.due_date && <button type="button" className="icon-btn" onClick={() => set("due_date", "")} aria-label={t("clear")}><X size={14} /></button>}
+            </div>
+          </div>
+        </aside>
       </div>
-      {editPlan ? (
-        <textarea rows={8} value={draft.plan} onChange={(e) => setDraft({ ...draft, plan: e.target.value })} />
-      ) : current.plan ? (
-        <div className="plan-box"><Markdown text={current.plan} /></div>
-      ) : (
-        <p className="muted">{t("noPlan")}</p>
-      )}
-      <h3>{t("attachments")}</h3>
-      {current.attachments.length > 0 && (
-        <div className="thumbs">
-          {current.attachments.map((a) => (
-            <Thumb key={a.id} id={a.id} name={a.file_name} onDelete={() => run(() => api.deleteAttachment(a.id))} />
-          ))}
-        </div>
-      )}
-      <FileDropZone files={files} setFiles={setFiles} />
-      <ErrorLine error={error} />
     </Modal>
+  );
+}
+
+/** GitHub-like issue list with filters, plus a board view. */
+export function Issues({ projectId }: { projectId: number }) {
+  const t = useT();
+  const lang = useLang();
+  const { data } = useLive(() => api.listItems(projectId), [projectId]);
+  const [view, setView] = useState<"list" | "board">("list");
+  const [state, setState] = useState<"open" | "closed" | "all">("open");
+  const [q, setQ] = useState("");
+  const [kind, setKind] = useState<string>("");
+  const [prio, setPrio] = useState<string>("");
+  const [label, setLabel] = useState<string>("");
+  const [open, setOpen] = useState<Item | "new" | null>(null);
+  const items = data ?? [];
+  const known = useMemo(() => [...new Set(items.flatMap((i) => i.labels))].sort(), [items]);
+  const openCount = items.filter((i) => OPEN.includes(i.status)).length;
+
+  const list = items.filter((i) =>
+    (state === "all" || (state === "open") === OPEN.includes(i.status)) &&
+    (!kind || i.kind === kind) && (!prio || i.priority === prio) && (!label || i.labels.includes(label)) &&
+    (i.title + " " + i.body).toLowerCase().includes(q.toLowerCase()),
+  );
+
+  return (
+    <div className="issues">
+      <div className="toolbar">
+        <input className="search" placeholder={t("searchIssues")} value={q} onChange={(e) => setQ(e.target.value)} />
+        <Select value={kind} label={t("kind")} options={[{ value: "", label: t("allKinds") }, ...KINDS.map((k) => ({ value: k, label: <span className={`row gap kind-${k}`}>{KIND_ICON[k]} {t(k)}</span> }))]} onChange={setKind} />
+        <Select value={prio} label={t("priority")} options={[{ value: "", label: t("allPriorities") }, ...PRIORITIES.map((k) => ({ value: k, label: t(k) }))]} onChange={setPrio} />
+        {known.length > 0 && <Select value={label} label={t("labels")} options={[{ value: "", label: t("allLabels") }, ...known.map((k) => ({ value: k, label: <LabelChip name={k} /> }))]} onChange={setLabel} />}
+        <span className="grow" />
+        <div className="segmented">
+          <button className={view === "list" ? "on" : ""} onClick={() => setView("list")} aria-label={t("listView")}><List size={15} /></button>
+          <button className={view === "board" ? "on" : ""} onClick={() => setView("board")} aria-label={t("boardView")}><Columns3 size={15} /></button>
+        </div>
+        <button className="btn primary" onClick={() => setOpen("new")}><Plus size={15} /> {t("newIssue")}</button>
+      </div>
+
+      {view === "board" ? <Board projectId={projectId} columns={["inbox", "todo", "doing", "done"]} /> : (
+        <section className="issue-list">
+          <header className="issue-list-head">
+            <button className={state === "open" ? "on" : ""} onClick={() => setState("open")}><CircleDot size={15} /> {openCount} {t("openIssues")}</button>
+            <button className={state === "closed" ? "on" : ""} onClick={() => setState("closed")}><CheckCircle2 size={15} /> {items.length - openCount} {t("closedIssues")}</button>
+            <button className={state === "all" ? "on" : ""} onClick={() => setState("all")}>{t("all")}</button>
+          </header>
+          {list.length === 0 ? <p className="muted issue-empty">{t("noIssues")}</p> : list.map((i) => (
+            <button key={i.id} className="issue-row" onClick={() => setOpen(i)}>
+              <span className={`status-ico st-${i.status}`} title={t(i.status as Key)}>{STATUS_ICON[i.status]}</span>
+              <div className="issue-body">
+                <div className="issue-title-line">
+                  <strong>{i.title}</strong>
+                  {i.labels.map((l) => <LabelChip key={l} name={l} />)}
+                </div>
+                <div className="issue-meta">
+                  <span>#{i.id}</span>
+                  <span className={`kind kind-${i.kind}`}>{KIND_ICON[i.kind]} {t(i.kind)}</span>
+                  <span>{t("updatedAgo", { t: timeAgo(i.updated_at, lang) })}</span>
+                  {i.due_date && <span className={`due ${dueState(i.due_date, i.status)}`}><CalendarDays size={12} /> {i.due_date}</span>}
+                  {i.plan && <span><Wand2 size={12} /> {t("plan")}</span>}
+                  {i.attachments.length > 0 && <span><Paperclip size={12} /> {i.attachments.length}</span>}
+                  {i.comment_count > 0 && <span><MessageSquare size={12} /> {i.comment_count}</span>}
+                  {i.claimed_by && <span className="claimed"><Hand size={12} /> {t("claimed")}</span>}
+                </div>
+              </div>
+              <span className={`prio-pill prio-${i.priority}`}><i /> {t(i.priority)}</span>
+            </button>
+          ))}
+        </section>
+      )}
+      {open && <ItemModal item={open === "new" ? undefined : open} projectId={projectId} known={known} onClose={() => setOpen(null)} />}
+    </div>
   );
 }
 
@@ -196,9 +384,7 @@ export function Board({ projectId, columns }: { projectId: number | null; column
                       <input autoFocus value={adding.title} placeholder={t("title")} onChange={(e) => setAdding({ ...adding, title: e.target.value })}
                         onKeyDown={(e) => { if (e.key === "Enter") add(); if (e.key === "Escape") setAdding(null); }} />
                       <div className="row gap">
-                        <select value={adding.kind} onChange={(e) => setAdding({ ...adding, kind: e.target.value as Item["kind"] })}>
-                          {KINDS.map((k) => <option key={k} value={k}>{t(k)}</option>)}
-                        </select>
+                        <Select value={adding.kind} label={t("kind")} options={KINDS.map((k) => ({ value: k, label: t(k) }))} onChange={(kind) => setAdding({ ...adding, kind })} />
                         <button className="btn small primary" onClick={add}>{t("create")}</button>
                       </div>
                     </div>
@@ -212,7 +398,46 @@ export function Board({ projectId, columns }: { projectId: number | null; column
           );
         })}
       </div>
-      {open && <ItemModal item={open} onClose={() => setOpen(null)} />}
+      {open && <ItemModal item={open} known={[...new Set((data ?? []).flatMap((i) => i.labels))]} onClose={() => setOpen(null)} />}
+    </>
+  );
+}
+
+/** Discussion thread of an item: agents write through add_comment, the user from here. */
+function Comments({ itemId, projectId }: { itemId: number; projectId: number | null }) {
+  const t = useT();
+  const lang = useLang();
+  const [list, setList] = useState<Comment[]>([]);
+  const [text, setText] = useState("");
+  const { busy, run } = useAction();
+  const load = () => api.itemComments(itemId).then(setList);
+  useEffect(() => {
+    load();
+  }, [itemId]);
+  const send = () => text.trim() && run(async () => {
+    await api.tool("add_comment", { item_id: itemId, body: text, author: "user" });
+    setText("");
+    await load();
+  });
+  return (
+    <>
+      <h3><MessageSquare size={15} /> {t("comments")} {list.length > 0 && <span className="muted">{list.length}</span>}</h3>
+      <div className="comments">
+        {list.map((c) => (
+          <div key={c.id} className={`comment ${c.author === "user" ? "mine" : ""}`}>
+            <span className="comment-ava">{c.author === "user" ? <User size={14} /> : <Bot size={14} />}</span>
+            <div className="comment-box">
+              <div className="comment-head"><b>{c.author === "user" ? t("you") : c.author}</b><time>{timeAgo(c.at, lang)}</time></div>
+              <RichMarkdown text={c.body} projectId={projectId ?? undefined} />
+            </div>
+          </div>
+        ))}
+        <div className="comment-compose">
+          <textarea rows={2} value={text} placeholder={t("addComment")} onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && (e.ctrlKey || e.metaKey) && send()} />
+          <button className="btn small primary" disabled={busy || !text.trim()} onClick={send}><Send size={13} /> {t("comment")}</button>
+        </div>
+      </div>
     </>
   );
 }

@@ -16,6 +16,9 @@ export type Settings = {
   group_folders: string[];
   ignored_folders: string[];
   session_context: boolean;
+  hooks_enabled: boolean;
+  mcp_enabled: boolean;
+  mcp_disabled_tools: string[];
   shell: string;
   resume_command: string;
   launch_command: string;
@@ -43,6 +46,7 @@ export type Health = {
   open_prs?: { number: number; title: string; url: string }[];
   missing?: boolean;
   error?: string;
+  readme?: string;
   checked_at?: string;
 };
 
@@ -93,11 +97,16 @@ export type Item = {
   status: "inbox" | "todo" | "doing" | "done" | "wontfix";
   priority: "low" | "medium" | "high";
   plan: string | null;
+  labels: string[];
+  due_date: string | null;
+  claimed_by: string | null; // session id of the agent working on it
+  comment_count: number;
   created_at: string;
   updated_at: string;
   attachments: { id: number; file_name: string; mime: string }[];
 };
 
+export type Comment = { id: number; author: string; body: string; at: string };
 export type Recap = { id: number; period: string; content: string; at: string };
 export type Chat = { id: number; project_id: number | null; title: string; created_at: string };
 export type ChatMessage = { role: "user" | "assistant"; text: string; tools: string[]; images: number; at: string };
@@ -110,6 +119,9 @@ export type Dashboard = {
   stats: { projects: number; open_items: number; inbox: number; done_week: number };
   recap: Recap | null;
   server_error: string | null;
+  daily: { day: string; sessions: number; done: number }[];
+  backlog: { inbox: number; todo: number; doing: number; done: number };
+  top: { id: number; name: string; sessions: number }[];
 };
 
 export type Integration = {
@@ -125,9 +137,14 @@ export type Integration = {
 
 export const api = {
   getSettings: () => invoke<Settings>("get_settings"),
+  itemComments: (id: number) => invoke<Comment[]>("item_comments", { id }),
+  mcpTools: () => invoke<{ name: string; description: string }[]>("mcp_tools"),
+  defaultSettings: () => invoke<Settings>("default_settings"),
   saveSettings: (settings: Settings) => invoke<string[]>("save_settings", { settings }),
   dashboard: () => invoke<Dashboard>("dashboard"),
   listProjects: () => invoke<Project[]>("list_projects"),
+  projectReadme: (id: number) => invoke<string | null>("project_readme", { id }),
+  projectImage: (id: number, path: string) => invoke<string>("project_image", { id, path }),
   getProject: (id: number) => invoke<{ project: Project; sessions: Session[]; events: HubEvent[] }>("get_project", { id }),
   createProject: (name: string, path: string) => invoke<number>("create_project", { name, path }),
   updateProject: (id: number, patch: Partial<Project>) => invoke<void>("update_project", { id, patch }),
@@ -157,9 +174,6 @@ export const api = {
   deleteApiKey: () => invoke<void>("delete_api_key"),
   hasApiKey: () => invoke<boolean>("has_api_key"),
   integration: () => invoke<Integration>("integration_status"),
-  installHooks: () => invoke<string>("install_hooks"),
-  uninstallHooks: () => invoke<string>("uninstall_hooks"),
-  registerMcp: () => invoke<string>("register_mcp"),
   importProjects: () => invoke<number>("import_projects"),
   usage: () => invoke<{ day: string; input_tokens: number; output_tokens: number }[]>("usage_stats"),
   redetectWsl: () => invoke<void>("redetect_wsl"),
