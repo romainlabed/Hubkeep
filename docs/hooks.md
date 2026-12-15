@@ -1,6 +1,6 @@
 # Manual hook and MCP setup
 
-Hubkeep's **Settings → Integration → Install hooks** does this for you (it backs up `~/.claude/settings.json` first). To do it by hand, add to `~/.claude/settings.json` in your WSL distro, for each of `SessionStart`, `UserPromptSubmit`, `Notification`, `Stop` and `SessionEnd`:
+Hubkeep installs the hooks on its own at startup (it backs up `~/.claude/settings.json` first); **Settings → Integration** has a switch to remove them. To do it by hand, add to `~/.claude/settings.json` in your WSL distro, for each of `SessionStart`, `UserPromptSubmit`, `Notification`, `Stop` and `SessionEnd`:
 
 ```json
 {
@@ -15,7 +15,7 @@ Hubkeep's **Settings → Integration → Install hooks** does this for you (it b
 
 `|| true` and the short timeout mean an agent is never blocked when Hubkeep is closed.
 
-Register the MCP server (user scope, HTTP transport):
+Tick **Enable the MCP server** in **Settings → MCP server** (`/mcp` answers 404 until then), then register it (user scope, HTTP transport):
 
 ```bash
 claude mcp add --scope user --transport http hubkeep http://127.0.0.1:47821/mcp
