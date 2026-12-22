@@ -1,4 +1,4 @@
-// Interactive walkthrough screenshots (project overview, tickets, editor, events, assistant) through the DevTools port 9224.
+// Interactive walkthrough screenshots (project overview, tickets, editor, events) through the DevTools port 9224.
 // Usage, test instance running (see dev-shots.ps1 env vars): node scripts/flow-shots.mjs <outDir> <dark|light>
 import { writeFileSync } from "node:fs";
 const [out, theme = "dark"] = process.argv.slice(2);
@@ -15,6 +15,7 @@ const click = (sel, text) => ev(`(() => { const el = [...document.querySelectorA
 const log = async (p) => console.log(await p);
 
 await ev(`document.documentElement.dataset.theme = '${theme}'`);
+await log(click(".side-modes button", "Hub")); await sleep(300);
 await log(click(".sidebar .nav", "Projets")); await sleep(800);
 await log(click(".project-card", "Hubkeep")); await sleep(2500);
 await shot("p-overview");
@@ -32,8 +33,6 @@ await log(click(".segmented button[aria-label='Tableau']")); await sleep(900); a
 await log(click(".tabs button", "Sessions")); await sleep(900); await shot("p-sessions");
 await log(click(".tabs button", "Événements")); await sleep(1500); await shot("p-events");
 await log(click(".segmented button", "Tous")); await sleep(1500); await shot("p-events-all");
-await log(click(".assistant-fab")); await sleep(900); await shot("assistant");
-await log(click(".assistant-fab")); await sleep(300);
 await log(click(".sidebar .nav", "Tableau de bord")); await sleep(1500); await shot("dashboard");
 console.log("errors:", await ev("JSON.stringify(window.__errors ?? [])"));
 ws.close();

@@ -36,6 +36,33 @@ CREATE TABLE IF NOT EXISTS events (
   detail TEXT,
   at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS session_hours (
+  session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  day TEXT NOT NULL,
+  hour INTEGER NOT NULL,
+  model TEXT NOT NULL,
+  cost REAL NOT NULL,
+  sub_cost REAL NOT NULL,
+  saved REAL NOT NULL,
+  unpriced INTEGER NOT NULL,
+  calls INTEGER NOT NULL,
+  input INTEGER NOT NULL,
+  cache_write INTEGER NOT NULL,
+  cache_read INTEGER NOT NULL,
+  output INTEGER NOT NULL,
+  thinking INTEGER NOT NULL,
+  work_ms INTEGER NOT NULL,
+  turns INTEGER NOT NULL,
+  PRIMARY KEY (session_id, day, hour, model)
+);
+CREATE INDEX IF NOT EXISTS session_hours_day ON session_hours(day);
+CREATE TABLE IF NOT EXISTS session_tools (
+  session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  day TEXT NOT NULL,
+  tool TEXT NOT NULL,
+  uses INTEGER NOT NULL,
+  PRIMARY KEY (session_id, day, tool)
+);
 CREATE INDEX IF NOT EXISTS events_project ON events(project_id, at);
 CREATE TABLE IF NOT EXISTS items (
   id INTEGER PRIMARY KEY,
@@ -56,19 +83,6 @@ CREATE TABLE IF NOT EXISTS attachments (
   mime TEXT NOT NULL,
   path TEXT NOT NULL,
   created_at TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS chats (
-  id INTEGER PRIMARY KEY,
-  project_id INTEGER REFERENCES projects(id) ON DELETE CASCADE,
-  title TEXT NOT NULL,
-  created_at TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS chat_messages (
-  id INTEGER PRIMARY KEY,
-  chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
-  role TEXT NOT NULL,
-  content TEXT NOT NULL,
-  at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS comments (
   id INTEGER PRIMARY KEY,
@@ -100,11 +114,6 @@ CREATE TABLE IF NOT EXISTS assistant_runs (
   ended_at TEXT
 );
 CREATE INDEX IF NOT EXISTS assistant_runs_item ON assistant_runs(item_id);
-CREATE TABLE IF NOT EXISTS usage (
-  day TEXT PRIMARY KEY,
-  input_tokens INTEGER NOT NULL DEFAULT 0,
-  output_tokens INTEGER NOT NULL DEFAULT 0
-);
 "#;
 
 pub fn open(path: &std::path::Path) -> anyhow::Result<Connection> {
@@ -116,11 +125,22 @@ pub fn open(path: &std::path::Path) -> anyhow::Result<Connection> {
 
 pub fn migrate(conn: &Connection) -> anyhow::Result<()> {
     conn.execute_batch(SCHEMA)?;
+    conn.execute_batch(crate::convo::SCHEMA)?;
     // columns added after the first release: ALTER fails when they already exist, which is fine
     for sql in ["ALTER TABLE items ADD COLUMN labels TEXT NOT NULL DEFAULT '[]'", "ALTER TABLE items ADD COLUMN due_date TEXT", "ALTER TABLE items ADD COLUMN claimed_by TEXT",
-        "ALTER TABLE projects ADD COLUMN logo_path TEXT", "ALTER TABLE projects ADD COLUMN color TEXT"] {
+        "ALTER TABLE projects ADD COLUMN logo_path TEXT", "ALTER TABLE projects ADD COLUMN color TEXT",
+        "ALTER TABLE sessions ADD COLUMN pid INTEGER", "ALTER TABLE sessions ADD COLUMN message TEXT", "ALTER TABLE sessions ADD COLUMN background TEXT",
+        "ALTER TABLE sessions ADD COLUMN context_window INTEGER", "ALTER TABLE sessions ADD COLUMN counted_at TEXT",
+        "ALTER TABLE sessions ADD COLUMN est_min INTEGER", "ALTER TABLE sessions ADD COLUMN est_max INTEGER",
+        "ALTER TABLE sessions ADD COLUMN worked_s INTEGER NOT NULL DEFAULT 0", "ALTER TABLE sessions ADD COLUMN state_since INTEGER",
+        "ALTER TABLE sessions ADD COLUMN agent TEXT NOT NULL DEFAULT 'claude'", "ALTER TABLE agent_info ADD COLUMN defaults TEXT"] {
         let _ = conn.execute(sql, []);
     }
+    // time worked on the current task; a trigger because the state changes in many places
+    conn.execute_batch("CREATE TRIGGER IF NOT EXISTS sessions_worked AFTER UPDATE OF state ON sessions WHEN old.state != new.state BEGIN
+        UPDATE sessions SET state_since = unixepoch(),
+          worked_s = worked_s + CASE WHEN old.state IN ('working','background') THEN max(0, unixepoch() - coalesce(old.state_since, unixepoch())) ELSE 0 END
+        WHERE id = new.id; END;")?;
     Ok(())
 }
 
@@ -199,23 +219,6 @@ pub fn log_event(conn: &Connection, session: Option<&str>, project: Option<i64>,
     Ok(())
 }
 
-pub fn add_usage(conn: &Connection, input: u64, output: u64) -> anyhow::Result<()> {
-    let day = chrono::Local::now().format("%Y-%m-%d").to_string();
-    conn.execute(
-        "INSERT INTO usage (day, input_tokens, output_tokens) VALUES (?1, ?2, ?3)
-         ON CONFLICT(day) DO UPDATE SET input_tokens = input_tokens + ?2, output_tokens = output_tokens + ?3",
-        (day, input as i64, output as i64),
-    )?;
-    Ok(())
-}
-
-pub fn usage_today(conn: &Connection) -> u64 {
-    let day = chrono::Local::now().format("%Y-%m-%d").to_string();
-    conn.query_row("SELECT input_tokens + output_tokens FROM usage WHERE day = ?1", [day], |r| r.get::<_, i64>(0))
-        .map(|v| v as u64)
-        .unwrap_or(0)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -232,9 +235,6 @@ mod tests {
         assert!(find_project(&c, &json!(999)).is_err());
         let rows = query(&c, "SELECT name, id FROM projects", &[]).unwrap();
         assert_eq!(rows[0]["name"], "App");
-        add_usage(&c, 10, 5).unwrap();
-        add_usage(&c, 1, 1).unwrap();
-        assert_eq!(usage_today(&c), 17);
     }
 
     #[test]

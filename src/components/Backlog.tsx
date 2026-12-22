@@ -1,8 +1,10 @@
 import { Bot, Bug, Hand, MessageSquare, Send, User, CalendarDays, CheckCircle2, CheckSquare, ChevronRight, CircleDot, Eye, CircleSlash, FileText, Lightbulb, Loader2, Paperclip, Play, Plus, StickyNote, Tag, Trash2, TrendingUp, Wand2, X } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactElement } from "react";
 import { api, type Comment, type Item, type Upload } from "../lib/api";
+import { runError } from "../lib/agents";
 import { useAction, useLive } from "../lib/hooks";
 import { timeAgo } from "../lib/format";
+import { nav } from "../lib/nav";
 import { useLang, useT, type Key } from "../lib/i18n";
 import { RichMarkdown } from "./Readme";
 import { FileDropZone } from "./Capture";
@@ -143,6 +145,23 @@ function Thumb({ id, name, onDelete }: { id: number; name: string; onDelete: () 
 type Draft = { title: string; body: string; kind: Item["kind"]; priority: Item["priority"]; status: Item["status"]; labels: string[]; due_date: string; plan: string };
 
 /** Issue editor, GitHub style: title and markdown body on the left, metadata on the right. No `item` = new issue. */
+/** The assistant reads the project for a few minutes: show that it is at work. */
+function PlanButton({ id }: { id: number }) {
+  const t = useT();
+  const runs = useLive(api.assistantRuns);
+  const { busy, error, run } = useAction();
+  const last = runs.data?.find((r) => r.item_id === id);
+  const working = last?.state === "queued" || last?.state === "running";
+  return (
+    <>
+      <button className="btn small" disabled={busy || working} onClick={() => run(() => api.planItem(id))}>
+        {busy || working ? <Spinner /> : <Bot size={14} />} {t(working ? (last.state === "queued" ? "runQueued" : "stepCode") : "generatePlan")}
+      </button>
+      <ErrorLine error={error ?? (last?.kind === "plan" && last.state === "failed" ? runError(last.error, t) : null)} />
+    </>
+  );
+}
+
 export function ItemModal({ item, projectId, initialStatus, known = [], onClose }: { item?: Item; projectId?: number | null; initialStatus?: Item["status"]; known?: string[]; onClose: () => void }) {
   const t = useT();
   const lang = useLang();
@@ -192,7 +211,12 @@ export function ItemModal({ item, projectId, initialStatus, known = [], onClose 
           )}
           <div className="grow" />
           {item?.project_id && (
-            <button className="btn" disabled={busy} onClick={() => run(() => api.launchItem(item.id))}>
+            <button className="btn" disabled={busy} onClick={() => run(async () => {
+              if (!nav.inApp) return api.launchItem(item.id);
+              const p = await api.itemPrompt(item.id);
+              onClose();
+              nav.go({ name: "chat", projectId: p.project_id ?? undefined, draft: p.prompt });
+            })}>
               <Play size={15} /> {t("launchAgent")}
             </button>
           )}
@@ -225,9 +249,7 @@ export function ItemModal({ item, projectId, initialStatus, known = [], onClose 
                 <h3><Wand2 size={15} /> {t("plan")}</h3>
                 <div className="row gap">
                   <button className="btn small ghost" onClick={() => setEditPlan(!editPlan)}>{t("edit")}</button>
-                  <button className="btn small" disabled={busy} onClick={() => run(() => api.planItem(item.id))}>
-                    {busy ? <Spinner /> : <Bot size={14} />} {t("generatePlan")}
-                  </button>
+                  <PlanButton id={item.id} />
                 </div>
               </div>
               {editPlan ? (

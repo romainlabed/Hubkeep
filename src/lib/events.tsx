@@ -1,14 +1,15 @@
 import { AlertTriangle, AppWindow, Bot, Wand2, Hand, MessageSquare, MessageSquareText, Trash2, Undo2, FolderCog, Camera, CircleStop, FilePlus2, FileText, FolderPlus, Hourglass, ListChecks, Pencil, Play, RotateCcw, SkipForward, Sparkles } from "lucide-react";
 import type { ReactElement } from "react";
 
-export type Tone = "info" | "warn" | "bad" | "good" | "accent" | "muted";
+export type Tone = "info" | "warn" | "waiting" | "bad" | "good" | "accent" | "muted";
 
 /** Per event kind: [en, fr] label, icon, color tone. Unknown kinds fall back to a neutral style. */
 export const EVENT_META: Record<string, { label: [string, string]; icon: ReactElement; tone: Tone }> = {
   session_start: { label: ["started a session", "a démarré une session"], icon: <Play size={14} />, tone: "info" },
   session_end: { label: ["ended a session", "a terminé une session"], icon: <CircleStop size={14} />, tone: "muted" },
   task: { label: ["task", "tâche"], icon: <ListChecks size={14} />, tone: "info" },
-  waiting: { label: ["is waiting", "attend une réponse"], icon: <Hourglass size={14} />, tone: "warn" },
+  waiting: { label: ["is waiting", "attend une réponse"], icon: <Hourglass size={14} />, tone: "waiting" },
+  agent_error: { label: ["stopped on an error", "s'est arrêté sur une erreur"], icon: <AlertTriangle size={14} />, tone: "bad" },
   item_added: { label: ["new item", "nouveau ticket"], icon: <FilePlus2 size={14} />, tone: "accent" },
   item_updated: { label: ["item updated", "ticket mis à jour"], icon: <Pencil size={14} />, tone: "accent" },
   captured: { label: ["captured", "capture"], icon: <Camera size={14} />, tone: "accent" },

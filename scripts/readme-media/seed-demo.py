@@ -49,7 +49,7 @@ npx expo start
 
 c = sqlite3.connect(db_path)
 c.execute("PRAGMA foreign_keys=ON")
-for t in ["comments", "attachments", "items", "events", "sessions", "recaps", "projects"]:
+for t in ["assistant_runs", "conversation_entries", "conversations", "agent_info", "session_hours", "session_tools", "comments", "attachments", "items", "events", "sessions", "recaps", "projects"]:
     c.execute(f"DELETE FROM {t}")
 
 pids = {}
@@ -67,6 +67,20 @@ for i, (name, desc, status, commit, dirty, prs) in enumerate(PROJECTS):
 
 def event(kind, detail, at, project, sid=None):
     c.execute("INSERT INTO events (session_id, project_id, kind, detail, at) VALUES (?,?,?,?,?)", (sid, pids[project], kind, detail, at))
+
+def hours(sid, start, minutes):
+    """What a session used, per hour, for the numbers and charts."""
+    model = random.choice(["claude-opus-5-6", "claude-opus-5-6", "claude-sonnet-5-6"])
+    while minutes > 0:
+        local, part = start.astimezone(), min(minutes, 60 - start.minute)
+        out = int(part * random.randint(500, 1100))
+        cost = out * (20 if "opus" in model else 10) / 1e6 * random.uniform(3, 5)
+        c.execute("INSERT INTO session_hours VALUES (?,?,?,?,?,0,?,0,?,?,?,?,?,?,?,?)", (sid, local.strftime("%Y-%m-%d"), local.hour, model, cost, cost * 4,
+                  part * 3, out // 20, out * 3, out * 60, out, out // 3, int(part * 60000 * 0.8), max(1, part // 12)))
+        for tool in ["Bash", "Read", "Edit", "Grep"]:
+            c.execute("INSERT INTO session_tools VALUES (?,?,?,?) ON CONFLICT DO UPDATE SET uses = uses + excluded.uses", (sid, local.strftime("%Y-%m-%d"), tool, random.randint(1, part + 1)))
+        start += timedelta(minutes=part)
+        minutes -= part
 
 # finished sessions over the last two weeks, for the activity chart and history
 TASKS = {
@@ -90,6 +104,7 @@ for day in range(13, -1, -1):
         c.execute("INSERT INTO sessions (id, project_id, cwd, branch, state, task, summary, started_at, last_event_at, ended_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
                   (sid, pids[project], f"{root}/{project.replace(' ', '')}", "main", "ended", task,
                    f"{task}: done and tested. Left a follow-up ticket for edge cases.", iso(start), iso(end), iso(end)))
+        hours(sid, start, int((end - start).total_seconds() // 60))
         event("session_start", task, iso(start), project, sid)
         event("task", task, iso(start + timedelta(minutes=2)), project, sid)
         event("session_end", task, iso(end), project, sid)
@@ -104,6 +119,7 @@ LIVE = [
 for sid, project, branch, state, task, mins in LIVE:
     c.execute("INSERT INTO sessions (id, project_id, cwd, branch, state, task, started_at, last_event_at) VALUES (?,?,?,?,?,?,?,?)",
               (sid, pids[project], f"{root}/{project.replace(' ', '')}", branch, state, task, ago(minutes=mins + 35), ago(minutes=mins)))
+    hours(sid, now - timedelta(minutes=mins + 35), 35)
     event("session_start", task, ago(minutes=mins + 35), project, sid)
     event("task", task, ago(minutes=mins + 30), project, sid)
 event("waiting", "Claude needs your permission to run a database migration", ago(minutes=6), "Ledgerline", "live-ledger")
@@ -146,7 +162,76 @@ for i, (project, kind, title, status, prio, labels, due, claim, body) in enumera
                                 ("live-orbitly", "Done: capped at 500, oldest dropped first. Tests:\n\n- [x] airplane mode\n- [x] app killed while offline\n- [ ] slow 3G", 4)]:
             c.execute("INSERT INTO comments (item_id, author, body, at) VALUES (?,?,?,?)", (iid, author, text, ago(minutes=m)))
             event("item_commented", f"#{iid} {author}", ago(minutes=m), project)
+# the Assistant page: tickets it prepared, one with a detailed plan
+PLAN = """## Goal
+The daily reminder fires once, at the chosen local time, also on the day the clocks change.
+
+## How it works today
+- `src/notifications/schedule.ts:41` adds 24 h to the last reminder, so the next one is an hour off after the change.
+- `src/notifications/schedule.ts:58` then plans the missing one again without cancelling the first.
+
+## Steps
+1. `schedule.ts:41`: compute the next date from the calendar day and the local time, with `date-fns-tz` (already installed).
+2. `schedule.ts:58`: cancel the pending reminder of the habit before planning another.
+3. `schedule.test.ts`: add the nights of March 29 and October 25, 2026, in Europe/Paris.
+
+## Watch out for
+- Reminders already planned on the phone keep their old date: plan them again when the app starts.
+
+## Checks
+- `npm test -- schedule`
+- On an emulator, set the date to October 24 and check that a single reminder comes the next day."""
+runs = [("Reminder fires twice after DST change", "triage", "The reminder adds 24 hours instead of keeping the local time. The plan computes it from the calendar and cancels the pending one.", 9),
+        ("OPML import skips nested folders", "triage", "Only the first level is read. The plan walks the outline and keeps the folder names as tags.", 34),
+        ("Paginate /transactions with cursors", "plan", "The plan replaces the offset with a cursor on date and id, and keeps the old parameter for one version.", 130)]
+for title, kind, said, m in reversed(runs):
+    iid = c.execute("SELECT id FROM items WHERE title = ?", (title,)).fetchone()[0]
+    c.execute("INSERT INTO assistant_runs (item_id, kind, state, result, before, after, created_at, started_at, ended_at) VALUES (?,?,'done',?,'{}','{\"x\":1}',?,?,?)", (iid, kind, said, ago(minutes=m + 2), ago(minutes=m + 2), ago(minutes=m)))
+c.execute("UPDATE items SET plan = ? WHERE title = ?", (PLAN, runs[0][0]))
+
 event("agent_message", "Flood fill works with tolerance. Can you try it before I open the PR?", ago(minutes=2), "Pixelforge", "live-pixel")
+
+# Chat: conversations with the three agents. A recent check keeps the app from looking at the real ones, and from showing real limits.
+EFFORTS = ["low", "medium", "high"]
+soon = lambda **kw: int((now + timedelta(**kw)).timestamp())
+for agent, models, limits in [
+    ("claude", [("opus", "Opus"), ("sonnet", "Sonnet"), ("haiku", "Haiku")], [(300, 34, soon(hours=2)), (10080, 21, soon(days=4))]),
+    ("codex", [("gpt-6-luna", "GPT-6-Luna")], [(300, 12, soon(hours=3)), (10080, 8, soon(days=5))]),
+    ("antigravity", [("gemini-helium", "Gemini Helium")], [(10080, 17, soon(days=3))]),
+]:
+    c.execute("INSERT INTO agent_info (agent, defaults, models, limits, limits_at, error, checked_at) VALUES (?,?,?,?,?,NULL,?)", (agent, json.dumps({"model": models[0][0], "effort": "medium"}), json.dumps([{"value": v, "name": n, "efforts": EFFORTS} for v, n in models]),
+              json.dumps([{"minutes": m, "used": u, "resets_at": r, "name": None} for m, u, r in limits]), iso(now), iso(now + timedelta(hours=1))))
+
+def tool(name, act, title, **kw):
+    return ("tool", {"tool": name, "act": act, "title": title, "status": "done", **kw})
+
+CHATS = [  # project, agent, model, title, minutes ago, unread, entries
+    ("Orbitly", "claude", "opus", "Retry failed check-ins", 2, 0, [
+        ("user", {"text": "The offline queue drops a check-in when the server answers 500. Retry it with a backoff and add a test.", "files": []}),
+        ("text", {"text": "I'll look at how the queue replays check-ins first."}),
+        tool("Read", "read", "{cwd}/src/sync/queue.ts", output="42 lines"),
+        ("text", {"text": "The entry is removed **before** the request succeeds. I'll remove it after, and retry with a growing delay."}),
+        tool("Edit", "edit", "{cwd}/src/sync/queue.ts", diffs=[{"path": "{cwd}/src/sync/queue.ts", "diff": " export async function replay(queue: Queue) {\n   for (const entry of queue.pending()) {\n-    queue.remove(entry.id);\n-    await send(entry);\n+    await retry(() => send(entry), { tries: 5, base: 500 });\n+    queue.remove(entry.id);\n   }\n }"}]),
+        tool("Bash", "command", "npm test -- queue", output="PASS src/sync/queue.test.ts\n  ✓ replays pending check-ins (12 ms)\n  ✓ keeps an entry until the server accepts it (31 ms)\n\nTests: 2 passed, 2 total"),
+        ("text", {"text": "Fixed. A check-in now leaves the queue only once the server accepts it.\n\n- 5 tries, from 0.5 s to 8 s apart\n- 1 new test, both pass"}),
+    ]),
+    ("Orbitly", "codex", "gpt-6-luna", "Review the heatmap colors", 26, 1, [
+        ("user", {"text": "Check the heatmap contrast in dark mode.", "files": []}),
+        ("text", {"text": "The lowest bucket has a contrast of 1.4:1. Raising it to `#2f3b52` gives 3.1:1."})]),
+    ("Pixelforge", "antigravity", "gemini-helium", "Flood fill edge cases", 48, 0, [
+        ("user", {"text": "List the edge cases of the flood fill tool.", "files": []}),
+        ("text", {"text": "Three to cover: a fill on the border, a fully transparent layer, and a tolerance of 100."})]),
+    ("Ledgerline", "claude", "sonnet", "Plan the numeric migration", 95, 1, [
+        ("user", {"text": "Plan the migration of amounts to numeric(14,2).", "files": []}),
+        ("text", {"text": "The plan is ready: add the column, copy in batches, then swap."})]),
+]
+for project, agent, model, title, mins, unread, entries in CHATS:
+    cwd = f"{root}/{project}"
+    c.execute("INSERT INTO conversations (project_id, agent, title, renamed, cwd, branch, started, model, effort, mode, unread, context, context_window, created_at, updated_at) VALUES (?,?,?,1,?,'main',1,?,'medium','edits',?,?,?,?,?)",
+              (pids[project], agent, title, cwd, model, unread, random.randint(30, 90) * 1000, 1000000 if agent == "claude" else 400000, ago(minutes=mins + 5), ago(minutes=mins)))
+    cid = c.execute("SELECT last_insert_rowid()").fetchone()[0]
+    for i, (kind, data) in enumerate(entries):
+        c.execute("INSERT INTO conversation_entries (conversation_id, key, kind, data, at) VALUES (?,?,?,?,?)", (cid, f"demo:{i}", kind, json.dumps(data).replace("{cwd}", cwd), ago(minutes=mins)))
 
 c.execute("INSERT INTO recaps (period, content, at) VALUES (?,?,?)", ("daily", """## Yesterday
 

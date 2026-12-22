@@ -1,5 +1,5 @@
 //! Background loop: close abandoned sessions, refresh project health, produce recaps.
-use crate::{assistant, db, health, runs, Shared};
+use crate::{assistant, db, health, runs, usage, Shared};
 use chrono::{Datelike, Local, Timelike};
 
 pub async fn run(state: Shared) {
@@ -10,12 +10,18 @@ pub async fn run(state: Shared) {
         let s = state.settings();
 
         // A session with no event for 12h crashed or was closed without SessionEnd.
+        // Those with a known process are followed by terminal::watch.
         {
             let cutoff = (chrono::Utc::now() - chrono::Duration::hours(12)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
             let conn = state.db.lock().unwrap();
-            if conn.execute("UPDATE sessions SET state = 'ended', ended_at = last_event_at WHERE state != 'ended' AND last_event_at < ?1", [cutoff]).unwrap_or(0) > 0 {
+            if conn.execute("UPDATE sessions SET state = 'ended', ended_at = last_event_at WHERE state != 'ended' AND pid IS NULL AND last_event_at < ?1", [cutoff]).unwrap_or(0) > 0 {
                 state.emit_changed();
             }
+        }
+
+        let st = state.clone();
+        if let Ok(Err(e)) = tokio::task::spawn_blocking(move || usage::refresh(&st)).await {
+            eprintln!("usage: {e}");
         }
 
         if s.health_interval_min > 0 && last_health.map_or(true, |t| t.elapsed().as_secs() >= s.health_interval_min as u64 * 60) {

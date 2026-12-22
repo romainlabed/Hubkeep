@@ -1,5 +1,5 @@
 //! Tauri commands called by the UI. Errors are returned as strings for display.
-use crate::{assistant, db, health, integration, launcher, runs, settings::Settings, tools, Shared};
+use crate::{agents, assistant, convo, db, health, integration, launcher, runs, settings::Settings, toast, tools, usage, Shared};
 use base64::Engine;
 use serde_json::{json, Value};
 use tauri::State;
@@ -40,7 +40,7 @@ pub fn item_comments(state: State<Shared>, id: i64) -> R<Vec<Value>> {
 /// Every tool the MCP server can expose, for the per-tool switches in Settings.
 #[tauri::command]
 pub fn mcp_tools() -> Vec<serde_json::Value> {
-    tools::definitions().into_iter().map(|(name, description, _, _)| serde_json::json!({"name": name, "description": description})).collect()
+    tools::definitions().into_iter().map(|(name, description, _)| serde_json::json!({"name": name, "description": description})).collect()
 }
 
 /// Save and apply. Returns warnings (e.g. a shortcut already taken, a restart needed).
@@ -75,33 +75,31 @@ pub fn save_settings(state: State<Shared>, settings: Settings) -> R<Vec<String>>
 #[tauri::command]
 pub fn dashboard(state: State<Shared>) -> R<Value> {
     let conn = state.db.lock().unwrap();
-    let sessions = db::query(&conn, "SELECT s.*, p.name AS project_name FROM sessions s JOIN projects p ON p.id = s.project_id
-        WHERE s.state != 'ended' ORDER BY CASE s.state WHEN 'waiting' THEN 0 WHEN 'working' THEN 1 ELSE 2 END, s.last_event_at DESC", &[]).map_err(e)?;
-    let recent = db::query(&conn, "SELECT s.*, p.name AS project_name FROM sessions s JOIN projects p ON p.id = s.project_id
+    let sessions = db::query(&conn, "SELECT s.*, p.name AS project_name, p.color AS project_color, p.logo_path AS project_logo,
+        (SELECT json_group_array(json_object('id', i.id, 'title', i.title)) FROM items i WHERE i.claimed_by = s.id) AS claimed,
+        (SELECT max(c.id) FROM conversations c WHERE c.session = s.id) AS conversation_id FROM sessions s JOIN projects p ON p.id = s.project_id
+        WHERE s.state != 'ended' ORDER BY CASE s.state WHEN 'waiting' THEN 0 WHEN 'working' THEN 1 WHEN 'background' THEN 2 ELSE 3 END, s.last_event_at DESC", &[]).map_err(e)?;
+    let recent = db::query(&conn, "SELECT s.*, p.name AS project_name, p.color AS project_color, p.logo_path AS project_logo,
+        (SELECT json_group_array(json_object('id', i.id, 'title', i.title)) FROM items i WHERE i.claimed_by = s.id) AS claimed,
+        (SELECT max(c.id) FROM conversations c WHERE c.session = s.id) AS conversation_id FROM sessions s JOIN projects p ON p.id = s.project_id
         WHERE s.state = 'ended' ORDER BY s.ended_at DESC LIMIT 8", &[]).map_err(e)?;
     let events = db::query(&conn, "SELECT e.*, p.name AS project_name FROM events e LEFT JOIN projects p ON p.id = e.project_id
         WHERE e.kind NOT IN ('prompt','stop') ORDER BY e.id DESC LIMIT 30", &[]).map_err(e)?;
-    let stats = db::query_one(&conn, "SELECT
-        (SELECT count(*) FROM projects WHERE status = 'active') AS projects,
-        (SELECT count(*) FROM items WHERE status IN ('todo','doing','review')) AS open_items,
-        (SELECT count(*) FROM items WHERE status = 'inbox') AS inbox,
-        (SELECT count(*) FROM items WHERE status = 'done' AND updated_at >= date('now','-7 day')) AS done_week", &[]).map_err(e)?;
+    let stats = db::query_one(&conn, "SELECT count(*) AS inbox FROM items WHERE status = 'inbox'", &[]).map_err(e)?;
     let recap = db::query_one(&conn, "SELECT * FROM recaps ORDER BY id DESC LIMIT 1", &[]).map_err(e)?;
-    // charts: last 14 local days, backlog by status, busiest projects this week
-    let daily = db::query(&conn, "WITH RECURSIVE d(day) AS (SELECT date('now','localtime','-13 day') UNION ALL SELECT date(day,'+1 day') FROM d WHERE day < date('now','localtime'))
-        SELECT d.day,
-          (SELECT count(*) FROM sessions s WHERE date(s.started_at,'localtime') = d.day) AS sessions,
-          (SELECT count(*) FROM items i WHERE i.status = 'done' AND date(i.updated_at,'localtime') = d.day) AS done
-        FROM d ORDER BY d.day", &[]).map_err(e)?;
     let backlog = db::query_one(&conn, "SELECT
         (SELECT count(*) FROM items WHERE status = 'inbox') AS inbox,
         (SELECT count(*) FROM items WHERE status = 'todo') AS todo,
         (SELECT count(*) FROM items WHERE status = 'doing') AS doing,
         (SELECT count(*) FROM items WHERE status = 'review') AS review,
         (SELECT count(*) FROM items WHERE status = 'done') AS done", &[]).map_err(e)?;
-    let top = db::query(&conn, "SELECT p.id, p.name, p.color, p.logo_path, count(*) AS sessions FROM sessions s JOIN projects p ON p.id = s.project_id
-        WHERE s.started_at >= datetime('now','-7 day') GROUP BY p.id ORDER BY sessions DESC LIMIT 5", &[]).map_err(e)?;
-    Ok(json!({"sessions": sessions, "recent": recent, "events": events, "stats": stats, "recap": recap, "daily": daily, "backlog": backlog, "top": top, "server_error": *state.server_error.read().unwrap()}))
+    Ok(json!({"sessions": sessions, "recent": recent, "events": events, "stats": stats, "recap": recap, "backlog": backlog, "server_error": *state.server_error.read().unwrap()}))
+}
+
+/// `from` and `to`: local days, both included.
+#[tauri::command]
+pub fn stats(state: State<Shared>, from: String, to: String, project: Option<i64>) -> R<Value> {
+    usage::stats(&state.db.lock().unwrap(), &from, &to, project).map_err(e)
 }
 
 #[tauri::command]
@@ -126,7 +124,9 @@ pub fn get_project(state: State<Shared>, id: i64) -> R<Value> {
             (SELECT count(*) FROM items i WHERE i.project_id = p.id AND i.status IN ('todo','doing','review')) AS open_items,
             (SELECT count(*) FROM items i WHERE i.project_id = p.id AND i.status = 'inbox') AS inbox
             FROM projects p WHERE p.id = ?1", &[&id]).map_err(e)?;
-        let sessions = db::query(&conn, "SELECT * FROM sessions WHERE project_id = ?1 ORDER BY started_at DESC", &[&id]).map_err(e)?;
+        let sessions = db::query(&conn, "SELECT s.*, p.name AS project_name, p.color AS project_color, p.logo_path AS project_logo,
+            (SELECT max(c.id) FROM conversations c WHERE c.session = s.id) AS conversation_id FROM sessions s JOIN projects p ON p.id = s.project_id
+            WHERE s.project_id = ?1 ORDER BY s.started_at DESC", &[&id]).map_err(e)?;
         let events = db::query(&conn, "SELECT * FROM events WHERE project_id = ?1 ORDER BY id DESC LIMIT 200", &[&id]).map_err(e)?;
         (project, sessions, events)
     };
@@ -270,6 +270,12 @@ pub fn project_logo(state: State<Shared>, id: i64) -> R<Option<String>> {
     Ok(Some(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes))))
 }
 
+/// The project's logo or letter tile as the UI draws it, for the notifications.
+#[tauri::command]
+pub fn save_project_icon(state: State<Shared>, id: i64, png: String) -> R<()> {
+    toast::save_icon(&state, id, &base64::engine::general_purpose::STANDARD.decode(png).map_err(e)?).map_err(e)
+}
+
 /// Logo picked or dropped in the UI; None removes it.
 #[tauri::command]
 pub fn set_project_logo(state: State<Shared>, id: i64, file: Option<Upload>) -> R<()> {
@@ -354,9 +360,16 @@ pub fn capture(state: State<Shared>, project_id: Option<i64>, note: String, file
 }
 
 #[tauri::command]
-pub async fn resume_session(state: State<'_, Shared>, id: String) -> R<bool> {
+pub async fn resume_session(state: State<'_, Shared>, id: String) -> R<&'static str> {
     let s = state.inner().clone();
     tokio::task::spawn_blocking(move || launcher::resume(&s, &id)).await.map_err(e)?.map_err(e)
+}
+
+#[tauri::command]
+pub async fn session_usage(state: State<'_, Shared>, id: String) -> R<Option<Value>> {
+    let s = state.inner().clone();
+    // a long session's transcript weighs up to 100 MB
+    tokio::task::spawn_blocking(move || usage::session(&s, &id)).await.map_err(e)?.map_err(e)
 }
 
 #[tauri::command]
@@ -384,122 +397,39 @@ pub async fn summarize_session(state: State<'_, Shared>, id: String) -> R<String
 }
 
 #[tauri::command]
-pub fn list_chats(state: State<Shared>, project_id: Option<i64>) -> R<Vec<Value>> {
-    let conn = state.db.lock().unwrap();
-    db::query(&conn, "SELECT * FROM chats WHERE (?1 IS NULL AND project_id IS NULL) OR project_id = ?1 ORDER BY id DESC", &[&project_id]).map_err(e)
-}
-
-#[tauri::command]
-pub fn create_chat(state: State<Shared>, project_id: Option<i64>, title: String) -> R<i64> {
-    let conn = state.db.lock().unwrap();
-    conn.execute("INSERT INTO chats (project_id, title, created_at) VALUES (?1, ?2, ?3)", (project_id, title, db::now())).map_err(e)?;
-    Ok(conn.last_insert_rowid())
-}
-
-#[tauri::command]
-pub fn delete_chat(state: State<Shared>, id: i64) -> R<()> {
-    let conn = state.db.lock().unwrap();
-    conn.execute("DELETE FROM chats WHERE id = ?1", [id]).map_err(e)?;
-    Ok(())
-}
-
-/// Messages for display: text, images (as attachment-free placeholders) and tool calls.
-#[tauri::command]
-pub fn get_chat(state: State<Shared>, id: i64) -> R<Vec<Value>> {
-    let conn = state.db.lock().unwrap();
-    let rows = db::query(&conn, "SELECT role, content, at FROM chat_messages WHERE chat_id = ?1 ORDER BY id", &[&id]).map_err(e)?;
-    let mut out = vec![];
-    for r in rows {
-        let content: Value = serde_json::from_str(r["content"].as_str().unwrap_or("null")).unwrap_or(Value::Null);
-        let mut text = vec![];
-        let mut tools_used = vec![];
-        let mut images = 0;
-        match &content {
-            Value::String(s) => text.push(s.clone()),
-            Value::Array(blocks) => {
-                for b in blocks {
-                    match b["type"].as_str() {
-                        Some("text") => text.push(b["text"].as_str().unwrap_or("").to_string()),
-                        Some("image") => images += 1,
-                        Some("tool_use") => tools_used.push(b["name"].clone()),
-                        _ => {}
-                    }
-                }
-            }
-            _ => {}
-        }
-        let is_tool_result = content.as_array().map_or(false, |a| a.iter().all(|b| b["type"] == "tool_result"));
-        if is_tool_result {
-            continue;
-        }
-        out.push(json!({"role": r["role"], "text": text.join("\n"), "tools": tools_used, "images": images, "at": r["at"]}));
-    }
-    Ok(out)
-}
-
-#[tauri::command]
-pub async fn send_chat(state: State<'_, Shared>, chat_id: i64, text: String, files: Vec<Upload>) -> R<String> {
-    let s: Shared = state.inner().clone();
-    let (project, mut messages) = {
-        let conn = s.db.lock().unwrap();
-        let project: Option<(i64, String)> = conn
-            .query_row("SELECT p.id, p.name FROM chats c JOIN projects p ON p.id = c.project_id WHERE c.id = ?1", [chat_id], |r| Ok((r.get(0)?, r.get(1)?)))
-            .ok();
-        let rows = db::query(&conn, "SELECT role, content FROM chat_messages WHERE chat_id = ?1 ORDER BY id", &[&chat_id]).map_err(e)?;
-        let msgs: Vec<Value> = rows.iter().map(|r| json!({"role": r["role"], "content": serde_json::from_str::<Value>(r["content"].as_str().unwrap_or("null")).unwrap_or(Value::Null)})).collect();
-        (project, msgs)
-    };
-    let mut content = vec![];
-    for f in files {
-        if !f.mime.starts_with("image/") {
-            return Err("only images can be attached to the assistant".into());
-        }
-        let bytes = base64::engine::general_purpose::STANDARD.decode(&f.data).map_err(e)?;
-        let path = s.data_dir.join("attachments").join(format!("chat-{}-{}", chrono::Utc::now().timestamp_millis(), f.name.replace(['/', '\\'], "_")));
-        std::fs::write(&path, bytes).map_err(e)?;
-        content.push(assistant::image_ref(&path.to_string_lossy(), &f.mime));
-    }
-    content.push(json!({"type": "text", "text": text}));
-    let user = json!({"role": "user", "content": content});
-    let persist = |m: &Value| {
-        let conn = s.db.lock().unwrap();
-        let _ = conn.execute("INSERT INTO chat_messages (chat_id, role, content, at) VALUES (?1, ?2, ?3, ?4)", (chat_id, m["role"].as_str(), m["content"].to_string(), db::now()));
-    };
-    persist(&user);
-    messages.push(user);
-    let system = assistant::system_prompt(&s, project);
-    let r = assistant::run_loop(&s, &system, &mut messages, persist).await.map_err(e);
-    s.emit_changed();
-    r
-}
-
-#[tauri::command]
 pub fn triage_inbox(state: State<Shared>, project_id: Option<i64>) -> R<usize> {
-    assistant::active_key(&state).map_err(e)?;
     let n = runs::enqueue_inbox(&state.db.lock().unwrap(), project_id, false).map_err(e)?;
     state.runs_wake.notify_one();
     state.emit_changed();
     Ok(n)
 }
 
-/// The Assistant page: latest run of each ticket and the key in use (never its secret).
+/// The Assistant page: latest run of each ticket.
 #[tauri::command]
-pub fn assistant_runs(state: State<Shared>) -> R<Value> {
-    runs::overview(&state).map_err(e)
+pub fn assistant_runs(state: State<Shared>) -> R<Vec<Value>> {
+    runs::list(&state.db.lock().unwrap()).map_err(e)
 }
 
-/// Ask the assistant to correct a ticket. Without a prompt, triage it again.
-#[tauri::command]
-pub fn revise_item(state: State<Shared>, id: i64, prompt: Option<String>) -> R<()> {
-    assistant::active_key(&state).map_err(e)?;
-    let prompt = prompt.as_deref().map(str::trim).filter(|p| !p.is_empty());
-    let queued = runs::enqueue(&state.db.lock().unwrap(), id, if prompt.is_some() { "revise" } else { "triage" }, prompt).map_err(e)?;
-    if !queued {
+fn start_run(state: &Shared, id: i64, kind: &str, prompt: Option<&str>) -> R<()> {
+    if !runs::enqueue(&state.db.lock().unwrap(), id, kind, prompt).map_err(e)? {
         return Err(format!("the assistant is already working on item #{id}"));
     }
     state.runs_wake.notify_one();
     state.emit_changed();
     Ok(())
+}
+
+/// Ask the assistant to correct a ticket. Without a prompt, triage it again.
+#[tauri::command]
+pub fn revise_item(state: State<Shared>, id: i64, prompt: Option<String>) -> R<()> {
+    let prompt = prompt.as_deref().map(str::trim).filter(|p| !p.is_empty());
+    start_run(&state, id, if prompt.is_some() { "revise" } else { "triage" }, prompt)
+}
+
+/// Ask the assistant for a plan, from the project's code.
+#[tauri::command]
+pub fn plan_item(state: State<Shared>, id: i64) -> R<()> {
+    start_run(&state, id, "plan", None)
 }
 
 /// False when the ticket changed after the run: the UI then asks before forcing.
@@ -508,14 +438,6 @@ pub fn undo_run(state: State<Shared>, id: i64, force: bool) -> R<bool> {
     let done = runs::undo(&state.db.lock().unwrap(), id, force).map_err(e)?;
     state.emit_changed();
     Ok(done)
-}
-
-#[tauri::command]
-pub async fn plan_item(state: State<'_, Shared>, id: i64) -> R<String> {
-    let instruction = format!("Read item #{id} with get_item and the project context with get_project_context, then write a concrete mini-plan for it with set_plan. Reply with the plan.");
-    let r = assistant::one_shot(&state, None, instruction).await.map_err(e);
-    state.emit_changed();
-    r
 }
 
 #[tauri::command]
@@ -537,34 +459,6 @@ pub fn list_recaps(state: State<Shared>) -> R<Vec<Value>> {
 pub async fn refresh_health(state: State<'_, Shared>) -> R<()> {
     let s = state.inner().clone();
     tokio::task::spawn_blocking(move || health::refresh_all(&s)).await.map_err(e)
-}
-
-/// Secrets of the named keys listed in settings.ai_keys. They never go through settings.json.
-#[tauri::command]
-pub fn set_ai_key_secret(id: String, secret: String) -> R<()> {
-    let secret = secret.trim();
-    if secret.is_empty() {
-        return Err("empty key".into());
-    }
-    assistant::key_entry(&id).map_err(e)?.set_password(secret).map_err(e)
-}
-
-#[tauri::command]
-pub fn delete_ai_key_secret(id: String) -> R<()> {
-    let _ = assistant::key_entry(&id).map_err(e)?.delete_credential();
-    Ok(())
-}
-
-/// Shown only when the user clicks the eye button.
-#[tauri::command]
-pub fn reveal_ai_key(id: String) -> R<Option<String>> {
-    Ok(assistant::key_entry(&id).map_err(e)?.get_password().ok())
-}
-
-/// Whether the assistant can run (an active key with its secret).
-#[tauri::command]
-pub fn has_api_key(state: State<Shared>) -> bool {
-    assistant::has_active_key(&state)
 }
 
 #[tauri::command]
@@ -589,13 +483,112 @@ pub fn import_projects(state: State<Shared>) -> R<usize> {
 }
 
 #[tauri::command]
-pub fn usage_stats(state: State<Shared>) -> R<Vec<Value>> {
-    let conn = state.db.lock().unwrap();
-    db::query(&conn, "SELECT * FROM usage ORDER BY day DESC LIMIT 30", &[]).map_err(e)
-}
-
-#[tauri::command]
 pub async fn redetect_wsl(state: State<'_, Shared>) -> R<()> {
     let s = state.inner().clone();
     tokio::task::spawn_blocking(move || integration::detect_and_store(&s)).await.map_err(e)
+}
+
+#[tauri::command]
+pub fn list_conversations(state: State<Shared>) -> R<Vec<Value>> {
+    convo::list(&state.db.lock().unwrap()).map_err(e)
+}
+
+#[tauri::command]
+pub fn get_conversation(state: State<Shared>, id: i64) -> R<Value> {
+    convo::get(&state, id).map_err(e)
+}
+
+#[derive(serde::Deserialize)]
+pub struct NewConversation {
+    project_id: Option<i64>,
+    agent: String,
+    model: String,
+    effort: String,
+    mode: String,
+    branch: Option<String>,
+    text: String,
+    files: Vec<Upload>,
+}
+
+fn uploads(files: Vec<Upload>) -> Vec<convo::Upload> {
+    files.into_iter().map(|f| convo::Upload { name: f.name, mime: f.mime, data: f.data }).collect()
+}
+
+/// Start a conversation with its first message.
+#[tauri::command]
+pub async fn create_conversation(state: State<'_, Shared>, new: NewConversation) -> R<i64> {
+    let s = state.inner().clone();
+    tokio::task::spawn_blocking(move || {
+        let id = convo::create(&s, convo::New { project: new.project_id, agent: new.agent, model: new.model, effort: new.effort, mode: new.mode, branch: new.branch })?;
+        if let Err(err) = convo::send(&s, id, new.text, uploads(new.files)) {
+            let _ = convo::delete(&s, id);
+            return Err(err);
+        }
+        Ok(id)
+    })
+    .await
+    .map_err(e)?
+    .map_err(e)
+}
+
+#[tauri::command]
+pub async fn send_message(state: State<'_, Shared>, id: i64, text: String, files: Vec<Upload>) -> R<()> {
+    let s = state.inner().clone();
+    tokio::task::spawn_blocking(move || convo::send(&s, id, text, uploads(files))).await.map_err(e)?.map_err(e)
+}
+
+/// False when the agent no longer waits for this answer.
+#[tauri::command]
+pub fn answer_ask(state: State<Shared>, id: i64, ask: String, answer: agents::Answer) -> bool {
+    convo::answer(&state, id, ask, answer)
+}
+
+#[tauri::command]
+pub fn interrupt_conversation(state: State<Shared>, id: i64) -> bool {
+    convo::interrupt(&state, id)
+}
+
+#[tauri::command]
+pub fn update_conversation(state: State<Shared>, id: i64, patch: Value) -> R<()> {
+    convo::update(&state, id, &patch).map_err(e)
+}
+
+#[tauri::command]
+pub fn delete_conversation(state: State<Shared>, id: i64) -> R<()> {
+    convo::delete(&state, id).map_err(e)
+}
+
+#[tauri::command]
+pub fn view_conversation(state: State<Shared>, id: Option<i64>) {
+    convo::view(&state, id);
+}
+
+#[tauri::command]
+pub async fn adopt_session(state: State<'_, Shared>, id: String) -> R<i64> {
+    let s = state.inner().clone();
+    let id = tokio::task::spawn_blocking(move || convo::adopt(&s, &id)).await.map_err(e)?.map_err(e)?;
+    state.emit_changed();
+    Ok(id)
+}
+
+#[tauri::command]
+pub fn agents_info(state: State<Shared>) -> R<Vec<Value>> {
+    convo::agents_info(&state.db.lock().unwrap()).map_err(e)
+}
+
+#[tauri::command]
+pub async fn refresh_agents(state: State<'_, Shared>) -> R<()> {
+    convo::refresh(state.inner().clone()).await.map_err(e)
+}
+
+#[tauri::command]
+pub fn item_prompt(state: State<Shared>, id: i64) -> R<Value> {
+    let (prompt, item) = launcher::item_prompt(&state, id).map_err(e)?;
+    Ok(json!({"prompt": prompt, "project_id": item["project_id"]}))
+}
+
+/// The user confirmed that the agents at work may be stopped.
+#[tauri::command]
+pub fn quit_app(state: State<Shared>) {
+    state.app.exit(0);
 }

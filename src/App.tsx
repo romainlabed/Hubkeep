@@ -1,19 +1,24 @@
 import { listen } from "@tauri-apps/api/event";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { CaptureModal } from "./components/Capture";
 import { Sidebar, TitleBar, type Page } from "./components/Shell";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { api, type Settings, type Upload } from "./lib/api";
 import { useLive } from "./lib/hooks";
-import { LangContext } from "./lib/i18n";
+import { quotaRefresh } from "./lib/agents";
+import { nav } from "./lib/nav";
+import { useProjectIcons } from "./lib/projectIcon";
+import { LangContext, translate } from "./lib/i18n";
+import { ChatPage } from "./pages/Chat";
 import { AssistantPage } from "./pages/Assistant";
 import { Dashboard } from "./pages/Dashboard";
 import { InboxPage, RecapsPage } from "./pages/Misc";
-import { AssistantDock } from "./components/Chat";
 import { Toaster } from "./components/controls";
+import { Modal } from "./components/ui";
 import { ProjectDetail } from "./pages/ProjectDetail";
 import { Projects } from "./pages/Projects";
 import { SettingsPage } from "./pages/Settings";
+import { StatsPage } from "./pages/Stats";
 
 function useSystemDark() {
   const mq = window.matchMedia("(prefers-color-scheme: dark)");
@@ -26,12 +31,38 @@ function useSystemDark() {
   return dark;
 }
 
+const CHAT_KEY = "hubkeep.chat"; // the conversation on screen when the app was in Chat mode, "" for a new one
+const lastChat = (v: string | null): Page => ({ name: "chat", chatId: Number(v) || undefined });
+
 export default function App() {
   const [settings, setSettings] = useState<Settings | null>(null);
-  const [page, setPage] = useState<Page>({ name: "dashboard" });
+  const [page, setPage] = useState<Page>(() => (localStorage.getItem("hubkeep.mode") === "chat" ? lastChat(localStorage.getItem(CHAT_KEY)) : { name: "dashboard" }));
+  const [settingsTab, setSettingsTab] = useState<string | null>(null); // the settings open over the page
+  const [quitting, setQuitting] = useState(0); // agents at work while the user wants to quit
+  const hub = useRef<Page>({ name: "dashboard" });
   const [capture, setCapture] = useState<{ id: number; files: Upload[] } | null>(null);
   const systemDark = useSystemDark();
   const dash = useLive(api.dashboard);
+
+  const go = useCallback((p: Page) => {
+    if (p.name === "settings") return setSettingsTab(p.tab ?? "appearance");
+    if (p.name === "chat") localStorage.setItem(CHAT_KEY, String(p.chatId ?? ""));
+    else hub.current = p;
+    localStorage.setItem("hubkeep.mode", p.name === "chat" ? "chat" : "hub");
+    setSettingsTab(null);
+    setPage(p);
+  }, []);
+  nav.go = go;
+  nav.inApp = settings?.chat_in_app ?? true;
+  quotaRefresh.min = settings?.quota_refresh_min ?? 5;
+
+  useEffect(() => {
+    const uns = [
+      listen<number>("hub://open-chat", (e) => go({ name: "chat", chatId: e.payload })),
+      listen<number>("hub://quit", (e) => setQuitting(e.payload)),
+    ];
+    return () => uns.forEach((u) => u.then((f) => f()));
+  }, [go]);
 
   useEffect(() => {
     api.getSettings().then(setSettings);
@@ -42,18 +73,22 @@ export default function App() {
     };
   }, []);
 
+  useProjectIcons();
+
   useEffect(() => {
     if (!settings) return;
     const root = document.documentElement;
     root.dataset.theme = settings.theme === "system" ? (systemDark ? "dark" : "light") : settings.theme;
     root.dataset.density = settings.density;
     root.style.setProperty("--accent", settings.accent);
+    for (const [state, color] of Object.entries(settings.agent_colors)) root.style.setProperty(`--st-${state}`, color);
     root.style.fontSize = `${settings.font_size}px`;
     root.lang = settings.language;
   }, [settings, systemDark]);
 
   if (!settings) return null;
   const theme = settings.theme === "system" ? (systemDark ? "dark" : "light") : settings.theme;
+  const tr = (k: Parameters<typeof translate>[1], v?: Record<string, string | number>) => translate(settings.language, k, v);
   const toggleTheme = () => {
     const next = { ...settings, theme: theme === "dark" ? ("light" as const) : ("dark" as const) };
     setSettings(next);
@@ -65,22 +100,37 @@ export default function App() {
   return (
     <LangContext.Provider value={settings.language}>
       <div className="app">
-        <TitleBar dash={dash.data} theme={theme} onTheme={toggleTheme} go={setPage} />
+        <TitleBar dash={dash.data} bar={settings.top_bar} theme={theme} onTheme={toggleTheme} go={go} />
         <div className="body">
-          <Sidebar page={page} go={setPage} inboxCount={dash.data?.stats.inbox ?? 0} onCapture={() => setCapture({ id: Date.now(), files: [] })} />
-          <main className="main">
+          <Sidebar page={page} go={go} onMode={(chat) => go(chat ? lastChat(localStorage.getItem(CHAT_KEY)) : hub.current)} dash={dash.data} onCapture={() => setCapture({ id: Date.now(), files: [] })} />
+          <main className={`main ${page.name === "chat" ? "chat-main" : ""}`}>
             <UpdateBanner enabled={settings.auto_update} />
-            {page.name === "dashboard" && <Dashboard go={setPage} />}
-            {page.name === "projects" && <Projects go={setPage} dormantDays={settings.dormant_days} />}
-            {page.name === "project" && page.projectId && <ProjectDetail id={page.projectId} tab={page.tab} go={setPage} dormantDays={settings.dormant_days} />}
-            {page.name === "inbox" && <InboxPage go={setPage} />}
-            {page.name === "assistant" && <AssistantPage settings={settings} onChange={setSettings} go={setPage} />}
+            {page.name === "dashboard" && <Dashboard bar={settings.dashboard_linked ? settings.top_bar : settings.dashboard_bar} go={go} />}
+            {page.name === "stats" && <StatsPage key={page.tab} go={go} day={page.tab} />}
+            {page.name === "projects" && <Projects go={go} dormantDays={settings.dormant_days} />}
+            {page.name === "project" && page.projectId && <ProjectDetail id={page.projectId} tab={page.tab} go={go} dormantDays={settings.dormant_days} />}
+            {page.name === "inbox" && <InboxPage go={go} />}
+            {page.name === "assistant" && <AssistantPage settings={settings} onChange={setSettings} go={go} />}
             {page.name === "recaps" && <RecapsPage />}
-            {page.name === "settings" && <SettingsPage settings={settings} onChange={setSettings} tab={page.tab} />}
+            {page.name === "chat" && <ChatPage page={page} go={go} settings={settings} />}
           </main>
         </div>
         <Toaster />
-        <AssistantDock currentProject={page.name === "project" ? page.projectId ?? null : null} />
+        {settingsTab && (
+          <Modal className="settings-modal" title={tr("settings")} onClose={() => setSettingsTab(null)}>
+            <SettingsPage settings={settings} onChange={setSettings} tab={settingsTab} />
+          </Modal>
+        )}
+        {quitting > 0 && (
+          <Modal small title={tr("quitTitle")} onClose={() => setQuitting(0)} footer={
+            <>
+              <button className="btn" autoFocus onClick={() => setQuitting(0)}>{tr("quitStay")}</button>
+              <button className="btn danger" onClick={api.quitApp}>{tr("quitNow")}</button>
+            </>
+          }>
+            <p>{tr("quitText", { n: quitting })}</p>
+          </Modal>
+        )}
         {capture && <CaptureModal key={capture.id} onClose={() => setCapture(null)} defaultProject={defaultProject} initialFiles={capture.files} autoTriage={settings.auto_triage} />}
       </div>
     </LangContext.Provider>

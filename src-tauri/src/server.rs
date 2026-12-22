@@ -1,5 +1,5 @@
-//! Local HTTP server: Claude Code hooks (`/hooks`) and MCP (`/mcp`), bound to 127.0.0.1 only.
-use crate::{hooks, mcp, Shared};
+//! Local HTTP server: Claude Code hooks (`/hooks`), notification clicks (`/open`) and MCP (`/mcp`), bound to 127.0.0.1 only.
+use crate::{hooks, mcp, terminal, Shared};
 use axum::{
     body::Bytes,
     extract::State,
@@ -39,6 +39,16 @@ async fn hooks_route(State(state): State<Shared>, headers: HeaderMap, body: Byte
     }
 }
 
+/// A notification was clicked (see `toast::forward_click`).
+async fn open_route(State(state): State<Shared>, headers: HeaderMap, body: Bytes) -> Response {
+    if let Err(r) = guard(&headers) {
+        return r;
+    }
+    let sid = serde_json::from_slice::<Value>(&body).ok().and_then(|v| v["session_id"].as_str().map(str::to_string)).unwrap_or_default();
+    tokio::task::spawn_blocking(move || terminal::clicked(&state, &sid));
+    StatusCode::OK.into_response()
+}
+
 async fn mcp_route(State(state): State<Shared>, headers: HeaderMap, body: Bytes) -> Response {
     if let Err(r) = guard(&headers) {
         return r;
@@ -70,6 +80,7 @@ pub async fn serve(state: Shared) {
     let port = state.settings().port;
     let app = Router::new()
         .route("/hooks", post(hooks_route))
+        .route("/open", post(open_route))
         .route("/mcp", post(mcp_route).get(|| async { StatusCode::METHOD_NOT_ALLOWED }).delete(|| async { StatusCode::METHOD_NOT_ALLOWED }))
         .route("/health", get(|| async { "hubkeep" }))
         .with_state(state.clone());

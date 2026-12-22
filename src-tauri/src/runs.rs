@@ -36,22 +36,16 @@ pub fn enqueue_inbox(conn: &Connection, project: Option<i64>, auto: bool) -> any
     Ok(n)
 }
 
-/// Automatic runs need a key and tokens left today, otherwise every note would just collect failures.
-fn can_run(state: &AppState) -> bool {
-    let cap = state.settings().daily_token_cap;
-    assistant::has_active_key(state) && (cap == 0 || db::usage_today(&state.db.lock().unwrap()) < cap)
-}
-
 /// Periodic check of the inbox.
 pub fn auto_inbox(state: &AppState) {
-    if can_run(state) && enqueue_inbox(&state.db.lock().unwrap(), None, true).unwrap_or(0) > 0 {
+    if assistant::may_work_alone(state) && enqueue_inbox(&state.db.lock().unwrap(), None, true).unwrap_or(0) > 0 {
         state.runs_wake.notify_one();
     }
 }
 
 /// A note just landed in the inbox: triage it now if the user wants that.
 pub fn note_arrived(state: &AppState, item_id: i64) {
-    if state.settings().auto_triage && can_run(state) && enqueue(&state.db.lock().unwrap(), item_id, "triage", None).unwrap_or(false) {
+    if state.settings().auto_triage && assistant::may_work_alone(state) && enqueue(&state.db.lock().unwrap(), item_id, "triage", None).unwrap_or(false) {
         state.runs_wake.notify_one();
     }
 }
@@ -111,30 +105,39 @@ pub fn list(conn: &Connection) -> anyhow::Result<Vec<Value>> {
         WHERE r.id = (SELECT max(id) FROM assistant_runs WHERE item_id = r.item_id) ORDER BY r.id DESC LIMIT 200", &[])
 }
 
-/// Follow a run from the messages of its tool loop: the tool being called, and the extra tickets it creates.
-fn track(state: &AppState, run_id: i64, item_id: i64, msg: &Value) {
-    let conn = state.db.lock().unwrap();
-    for b in msg["content"].as_array().into_iter().flatten() {
-        if b["type"] == "tool_use" {
-            let _ = conn.execute("UPDATE assistant_runs SET step = ?1 WHERE id = ?2", (b["name"].as_str(), run_id));
-        } else if let Some(id) = b["content"][0]["text"].as_str().filter(|_| b["type"] == "tool_result").and_then(created_id) {
-            let _ = conn.execute("INSERT INTO assistant_runs (item_id, parent_item, kind, state, created_at, ended_at) VALUES (?1, ?2, 'created', 'done', ?3, ?3)", (id, item_id, db::now()));
-        }
-    }
-    drop(conn);
+fn set_step(state: &AppState, run_id: i64, step: &str) {
+    let _ = state.db.lock().unwrap().execute("UPDATE assistant_runs SET step = ?1 WHERE id = ?2", (step, run_id));
     state.emit_changed();
 }
 
-async fn work(state: &AppState, run_id: i64, item_id: i64, kind: &str, prompt: &str) -> anyhow::Result<String> {
-    let on_message = |m: &Value| track(state, run_id, item_id, m);
-    if kind == "triage" {
-        return assistant::triage_capture(state, item_id, on_message).await;
-    }
-    let on_review = || {
-        let _ = state.db.lock().unwrap().execute("UPDATE assistant_runs SET step = 'review' WHERE id = ?1", [run_id]);
-        state.emit_changed();
+/// Do the work, then write it on the ticket. `before`: the ticket when it started.
+async fn work(state: &Shared, run_id: i64, item_id: i64, kind: &str, prompt: &str, before: &Option<Value>) -> anyhow::Result<String> {
+    // "code src/main.rs": the step, then what it is reading
+    let step = |step: &str, what: &str| set_step(state, run_id, format!("{step} {}", crate::hooks::truncate(what, 200)).trim());
+    let w = match kind {
+        "triage" => assistant::triage(state, item_id, &step).await?,
+        "plan" => assistant::plan(state, item_id, &step).await?,
+        _ => assistant::revise(state, item_id, prompt, &step).await?,
     };
-    assistant::revise_item(state, item_id, prompt, on_message, on_review).await
+    // it takes minutes: what the user wrote on the ticket meanwhile wins
+    anyhow::ensure!(snapshot(&state.db.lock().unwrap(), item_id)? == *before, "item_changed");
+    set_step(state, run_id, "write");
+    if w.update["id"].is_i64() {
+        tools::call(state, "update_item", &w.update)?;
+    }
+    if let Some(p) = &w.plan {
+        tools::call(state, "set_plan", &json!({"item_id": item_id, "plan": p}))?;
+    }
+    for x in &w.extra {
+        let out = tools::call(state, "add_item", x)?;
+        let Some(tools::Block::Text(t)) = out.first() else { continue };
+        let Some(id) = created_id(t) else { continue };
+        if x["plan"].is_string() {
+            tools::call(state, "set_plan", &json!({"item_id": id, "plan": x["plan"]}))?;
+        }
+        state.db.lock().unwrap().execute("INSERT INTO assistant_runs (item_id, parent_item, kind, state, created_at, ended_at) VALUES (?1, ?2, 'created', 'done', ?3, ?3)", (id, item_id, db::now()))?;
+    }
+    Ok(w.said)
 }
 
 /// The only place runs are executed, so two never overlap.
@@ -150,6 +153,7 @@ pub async fn worker(state: Shared) {
         };
         let (id, item) = (run["id"].as_i64().unwrap_or(0), run["item_id"].as_i64().unwrap_or(0));
         let kind = run["kind"].as_str().unwrap_or("triage");
+        let before;
         let started = {
             let conn = state.db.lock().unwrap();
             if kind == "triage" && run["status"] != "inbox" {
@@ -157,8 +161,8 @@ pub async fn worker(state: Shared) {
                 let _ = conn.execute("DELETE FROM assistant_runs WHERE id = ?1", [id]);
                 continue;
             }
-            let before = snapshot(&conn, item).ok().flatten().map(|v| v.to_string());
-            conn.execute("UPDATE assistant_runs SET state = 'running', before = ?1, started_at = ?2 WHERE id = ?3", (before, db::now(), id))
+            before = snapshot(&conn, item).ok().flatten();
+            conn.execute("UPDATE assistant_runs SET state = 'running', before = ?1, started_at = ?2 WHERE id = ?3", (before.as_ref().map(|v| v.to_string()), db::now(), id))
         };
         if let Err(err) = started {
             eprintln!("assistant run {id}: {err}");
@@ -166,7 +170,7 @@ pub async fn worker(state: Shared) {
             continue;
         }
         state.emit_changed();
-        let out = work(&state, id, item, kind, run["prompt"].as_str().unwrap_or("")).await;
+        let out = work(&state, id, item, kind, run["prompt"].as_str().unwrap_or(""), &before).await;
         {
             let conn = state.db.lock().unwrap();
             let after = snapshot(&conn, item).ok().flatten();
@@ -186,13 +190,6 @@ pub async fn worker(state: Shared) {
         }
         state.emit_changed();
     }
-}
-
-/// JSON given to the page: the runs, and whether the assistant can work at all.
-pub fn overview(state: &AppState) -> anyhow::Result<Value> {
-    let key = assistant::active_key(state).ok().map(|(k, _)| k);
-    let runs = list(&state.db.lock().unwrap())?;
-    Ok(json!({"runs": runs, "key": key}))
 }
 
 #[cfg(test)]

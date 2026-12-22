@@ -5,7 +5,7 @@
 # Hubkeep
 
 **Mission control for your AI coding agents.**<br>
-See every Claude Code session live, keep a backlog per project, and let your agents read and write it.
+Talk to Claude Code, Codex and Antigravity, see every session live, keep a backlog per project, and let your agents read and write it.
 
 [![Latest release](https://img.shields.io/github/v/release/romainlabed/Hubkeep?style=flat-square&color=7c5cff)](../../releases/latest)
 ![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-22d3ee?style=flat-square)
@@ -24,13 +24,19 @@ See every Claude Code session live, keep a backlog per project, and let your age
 
 You run several Claude Code agents across a handful of projects. One waits for a permission in a terminal you forgot, two others work in the same checkout, and the bug you spotted this morning lives in a sticky note. **Hubkeep** collects all of that in one desktop app:
 
-- 🟢 **Live dashboard**: every session with its project, branch, current task and state (working, waiting for you, idle).
+- 📊 **The week in numbers**: API cost equivalent, work time, tokens and sessions over 7 days against the 7 before, per day and per project.
+- 💬 **Chat with your agents**: talk to Claude Code, Codex and Antigravity without opening a terminal. Conversations are sorted by project, several can run at once, and you see every action, diff and question live. Files of the project are edited on their own, commands wait for your approval (you choose), and the bar below shows the context used and your plan's limits.
+- 🔋 **What is left of each plan**: the usage of Claude, Codex and Antigravity in the title bar and on the dashboard, green, amber or red, with the time before it starts again. It is read every few minutes (you choose) and costs nothing on your plans.
+- 🟢 **Live dashboard**: how far each agent is in its task, from its own time estimate, and every session with its project, branch, current task, question or last message, and state (waiting for you, working, background task, idle). Open jumps to the agent's Windows Terminal tab.
+- 📊 **Stats**: API cost equivalent, work time, tokens, sessions and turns over any period, by project, model or hour, with drag to zoom, a 12-month calendar, and the most expensive sessions and most used tools.
+- 💰 **Session details**: click a session to see its model and effort, how full its context is, its tokens and what they would have cost on the API, subagents included.
 - 📁 **Projects**: a card per repository with its README, health (last commit, uncommitted changes, open PRs), full session history and one-click **resume** of any past session.
-- 🗂️ **A GitHub-style backlog**: tickets with labels, priorities, due dates, plans, screenshots and comments, on a board (inbox, to do, in progress, in review, done) or as a list.
+- 🗂️ **A GitHub-style backlog**: tickets with labels, priorities, due dates, plans, screenshots and comments, grouped by status (inbox, to do, in progress, in review, done).
 - 🤖 **Agents in the loop**: through MCP, agents report their task, claim tickets, comment and send you a message when they need you.
 - ⚡ **Quick capture** from anywhere: one global shortcut for a note, another that takes a screenshot first, and key combos after (e.g. start voice typing). Unsaved captures are kept until you cancel them.
-- ✨ **Built-in assistant** (Claude, or any OpenAI-compatible API: OpenAI, Gemini, Mistral, OpenRouter, Ollama): triages each capture into a ticket an agent can pick up, writes plans, session summaries and daily recaps. Its own page shows the ticket in progress, the queue and everything it handled: correct a ticket with a prompt, or undo.
-- 🔔 **Notifications**: a bell panel plus Windows notifications when an agent finishes, waits or risks a conflict.
+- ✨ **Built-in assistant**, run by the tool of your choice (Claude Code, Codex or Antigravity) on your own plan, no API key: it turns each capture into a ticket, reads the project's code and writes a detailed plan an agent can carry out, then session summaries and daily recaps. It may only read your files, and everything it does to a ticket can be undone.
+- 🎨 **Yours to arrange**: one color per agent state, the same everywhere, and several looks for the agents and the quotas in the title bar and on the dashboard.
+- 🔔 **Notifications**: a bell panel plus Windows notifications with the project's logo when an agent asks something, needs a permission, or has completely finished (never while a background shell still runs). Click one to open the agent's conversation or terminal.
 
 Everything stays on your machine: a local SQLite database and a local server on `127.0.0.1`.
 
@@ -38,10 +44,19 @@ Everything stays on your machine: a local SQLite database and a local server on 
 
 <table>
 <tr>
+<td width="50%"><img src="docs/media/chat.gif" alt="A conversation with Claude in Hubkeep: actions, a diff and the test results"></td>
+<td width="50%" valign="top">
+
+### Chat, without a terminal
+Pick Claude, Codex or Antigravity, a project, and its main folder or a separate copy on its own branch. Follow every action and diff, approve commands, and come back to the conversation later.
+
+</td>
+</tr>
+<tr>
 <td width="50%" valign="top">
 
 ### Live dashboard
-Active agents, who is waiting for you, 14 days of activity, the backlog by status and your busiest projects.
+The week in numbers against the one before, per day and per project, then who is working and who is waiting for you.
 
 </td>
 <td width="50%">
@@ -70,29 +85,38 @@ Create a ticket with a template per kind, a markdown editor with preview, labels
 <td width="50%"><img src="docs/media/new-ticket.gif" alt="Creating a ticket"></td>
 </tr>
 <tr>
-<td width="50%"><img src="docs/media/board.png" alt="Backlog as a board"></td>
+<td width="50%"><img src="docs/media/backlog.png" alt="Backlog grouped by status"></td>
 <td width="50%" valign="top">
 
-### List or board
+### The backlog at a glance
 Filter by kind, priority, label or text. Tickets an agent has claimed are marked, and the comment thread shows what agents and you said.
 
 </td>
-</tr>
-<tr>
-<td width="50%" valign="top">
-
-### An assistant everywhere
-A floating window above any page. Pick the project it talks about, attach screenshots, and it creates or updates tickets for you.
-
-</td>
-<td width="50%"><img src="docs/media/assistant.gif" alt="The floating assistant"></td>
 </tr>
 <tr>
 <td width="50%"><img src="docs/media/notifications.gif" alt="Notification panel and theme switch"></td>
 <td width="50%" valign="top">
 
 ### Never miss a waiting agent
-The bell lists agents waiting for you, inbox notes and recent activity, including messages agents send you. Light and dark themes are one click away.
+The bell lists agents waiting for you and recent activity, including messages agents send you. Light and dark themes are one click away.
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+### Tickets with a real plan
+Drop a rough note. The assistant finds the project, reads its code and writes the plan: the files and lines involved, the steps, what to watch out for, how to check. It runs on the tool and model you pick, and may only read.
+
+</td>
+<td width="50%"><img src="docs/media/assistant.gif" alt="The Assistant page and a ticket with its detailed plan"></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/media/customize.gif" alt="Choosing how the title bar and the dashboard show agents and quotas"></td>
+<td width="50%" valign="top">
+
+### Make it yours
+Agents as dots, logos or a single bar, quotas as rings, bubbles or blocks. Every choice shows its real look before you pick it.
 
 </td>
 </tr>
@@ -120,17 +144,18 @@ flowchart LR
     DB[("SQLite")]
     UI["Desktop app"]
   end
-  API["Claude API<br>(optional)"]
+  AI["claude, codex or agy<br>(read only)"]
   A1 -- "hooks: POST /hooks" --> S
   A2 -- "MCP: POST /mcp" --> S
   S <--> DB
   DB <--> UI
-  UI -. "assistant, summaries, recaps" .-> API
+  S -. "tickets, plans, recaps" .-> AI
 ```
 
-1. **Hooks tell Hubkeep what happens.** At startup Hubkeep adds a few hooks to `~/.claude/settings.json` in your WSL distro (after a backup). Claude Code then posts `SessionStart`, `UserPromptSubmit`, `Notification`, `Stop` and `SessionEnd` events to `POST /hooks`. Hubkeep attaches each session to a project from its folder (a worktree in `<Name>.worktrees/<branch>` belongs to `<Name>`), tracks its state and warns when two agents share the main checkout. A hook never blocks an agent: it times out in 3 seconds and ignores errors when Hubkeep is closed.
+1. **Hooks tell Hubkeep what happens.** At startup Hubkeep adds a few hooks to `~/.claude/settings.json` in your WSL distro (after a backup). Claude Code then posts its session, prompt, question, permission and stop events to `POST /hooks` ([full list](docs/hooks.md)). Hubkeep attaches each session to a project from its folder (a worktree in `<Name>.worktrees/<branch>` belongs to `<Name>`), tracks its state and warns when two agents share the main checkout. A hook never blocks an agent: it times out in 3 seconds and ignores errors when Hubkeep is closed.
 2. **MCP lets agents act.** `POST /mcp` is an MCP server (streamable HTTP). Agents use it to report their task, read the backlog, claim and comment on tickets, and message you. You choose which tools they get.
-3. **The assistant uses the same tools.** The built-in assistant calls the same functions as your agents, so the app, the assistant and MCP never drift apart.
+3. **The assistant only reads.** For each ticket Hubkeep starts the tool you chose in the project's folder, hidden, with reading as its only permission. It answers with the ticket and its plan, and Hubkeep writes them itself.
+4. **Chat runs the official command-line tools.** Hubkeep starts `claude`, `codex` and `agy` in WSL, hidden, with the account you signed in with there. It never reads or stores their credentials, and conversations use your own plan as they would in a terminal. Quitting Hubkeep stops them (it asks first when one is at work); send a message to carry on later.
 
 Agents usually run in WSL. With WSL `networkingMode=mirrored` (in `%UserProfile%\.wslconfig`), `127.0.0.1` reaches Windows directly.
 
@@ -143,7 +168,8 @@ Agents usually run in WSL. With WSL `networkingMode=mirrored` (in `%UserProfile%
    claude mcp add --scope user --transport http hubkeep http://127.0.0.1:<port>/mcp
    ```
    Then pick which tools your agents may use.
-4. **Assistant** (optional): add one or more named API keys in **Settings → Assistant** (Anthropic or any OpenAI-compatible provider) and pick the active one. Keys are stored in Windows Credential Manager, and a daily token cap is available.
+4. **Assistant** (optional): in **Settings → Assistant**, pick the tool and the model that prepare your tickets. It uses your own plan, and stops working by itself above the usage you set.
+5. **Chat** (optional): install and sign in to the tools you want in WSL ([Claude Code](https://code.claude.com/docs), [Codex](https://developers.openai.com/codex/cli), [Antigravity CLI](https://antigravity.google/docs/cli/install)), then switch the sidebar to **Chat**.
 
 Prefer to wire things by hand? See [docs/hooks.md](docs/hooks.md).
 
@@ -165,25 +191,27 @@ Each tool has its own switch in **Settings → MCP server**, with *Allow all* an
 | `list_events` | read | The event log, filtered by type, period, session or text |
 | `list_sessions` | read | Which agents work where, on what, and what they claimed |
 | `list_recaps` | read | Daily and weekly recaps |
-| `report_task` | write | Report the current task of a session (live dashboard) |
+| `report_task` | write | Report the current task of a session, with a time estimate that drives its progress bar |
 | `add_item` · `update_item` | write | Create and edit tickets (status, priority, labels, due date, project) |
 | `set_plan` | write | Attach a step-by-step plan to a ticket |
 | `claim_item` | write | Claim or release a ticket so other agents leave it alone |
 | `add_comment` | write | Comment on a ticket (markdown) |
-| `notify_user` | write | Send you a message: bell panel and Windows notification |
+| `notify_user` | write | Send you a message in the bell panel |
 | `update_project` · `register_project` | write | Edit or register a project |
 | `set_project_logo` | write | Give a project its logo (an image from its repository) or its color |
 | `delete_item` | write | Delete a ticket permanently. **Off by default** |
 
 ## Settings
 
-Everything is configurable and saves on its own: theme, accent color, language (English, French), density and text size; start with Windows and minimize to tray; the two quick-capture shortcuts; when the assistant triages the inbox; project roots and grouping folders; the terminal commands used to resume a session or launch an agent from a ticket; assistant model, effort and token cap; which notifications fire; recap schedule and health refresh; automatic updates.
+Everything is configurable and saves on its own: theme, accent color, language (English, French), density and text size; the colors of the agents, what the title bar and the dashboard show and how often the quotas are read; start with Windows and minimize to tray; the two quick-capture shortcuts; when the assistant triages the inbox; project roots and grouping folders; what agents may do in a new conversation, and whether they open in the app or in Windows Terminal; the terminal commands used to resume a session or launch an agent from a ticket; the tool, model and effort of the assistant; which notifications fire; recap schedule and health refresh; automatic updates.
 
 ## Your data
 
 - Database, attachments and settings live in `%APPDATA%\fr.romainlabed.hubkeep` (SQLite).
-- API keys are stored in Windows Credential Manager, never in a file.
-- Only two things go online: calls to the assistant's API (only if you add a key, to the provider you chose) and the update check against GitHub Releases.
+- Hubkeep holds no API key and never sees the credentials of your tools.
+- Hubkeep itself goes online only for the update check against GitHub Releases. The tools behind the chat and the assistant connect to their own services, with your account.
+
+Hubkeep is an independent project, not affiliated with Anthropic, OpenAI or Google. Claude, Codex and Antigravity belong to their owners; their logos only show which tool is which.
 
 ## Development
 
