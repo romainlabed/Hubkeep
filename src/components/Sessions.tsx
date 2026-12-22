@@ -1,9 +1,11 @@
 import { ExternalLink, GitBranch, Play, Sparkles, Terminal, Trash2 } from "lucide-react";
+import { useState } from "react";
 import { api, type Session } from "../lib/api";
 import { dateTime, timeAgo } from "../lib/format";
 import { useAction } from "../lib/hooks";
 import { useLang, useT, type Key } from "../lib/i18n";
 import { toast } from "./controls";
+import { SessionDetails } from "./SessionDetails";
 import { ErrorLine, Markdown, Spinner, StateBadge } from "./ui";
 
 /** Show the terminal the agent runs in; a closed session is resumed in a new tab. */
@@ -17,11 +19,15 @@ export function SessionCard({ s, onProject, full }: { s: Session; onProject?: ()
   const t = useT();
   const lang = useLang();
   const { busy, error, run } = useAction();
+  const [details, setDetails] = useState(false);
   const live = s.state !== "ended";
   const open = () => run(() => openTerminal(s, t));
   const background: string[] = s.state === "background" && s.background ? JSON.parse(s.background) : [];
   return (
-    <article className={`session-card state-${s.state}`}>
+    <article className={`session-card state-${s.state} clickable`}>
+      {/* covers the card, under its other buttons */}
+      <button className="card-hit" onClick={() => setDetails(true)} aria-label={t("sessionDetails")} title={t("sessionDetails")} />
+      {details && <SessionDetails s={s} onClose={() => setDetails(false)} onOpen={() => { setDetails(false); open(); }} />}
       <header>
         {onProject && s.project_name ? (
           <button className="link strong" onClick={onProject}>{s.project_name}</button>

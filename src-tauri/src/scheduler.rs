@@ -1,5 +1,5 @@
 //! Background loop: close abandoned sessions, refresh project health, produce recaps.
-use crate::{assistant, db, health, runs, Shared};
+use crate::{assistant, db, health, runs, usage, Shared};
 use chrono::{Datelike, Local, Timelike};
 
 pub async fn run(state: Shared) {
@@ -17,6 +17,11 @@ pub async fn run(state: Shared) {
             if conn.execute("UPDATE sessions SET state = 'ended', ended_at = last_event_at WHERE state != 'ended' AND pid IS NULL AND last_event_at < ?1", [cutoff]).unwrap_or(0) > 0 {
                 state.emit_changed();
             }
+        }
+
+        let st = state.clone();
+        if let Ok(Err(e)) = tokio::task::spawn_blocking(move || usage::refresh(&st)).await {
+            eprintln!("usage: {e}");
         }
 
         if s.health_interval_min > 0 && last_health.map_or(true, |t| t.elapsed().as_secs() >= s.health_interval_min as u64 * 60) {

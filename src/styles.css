@@ -254,6 +254,10 @@ input[type="color"]::-webkit-color-swatch { border: 0; border-radius: 50%; }
 .session-card footer > span { white-space: nowrap; }
 .session-card header, .session-card footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .session-card .task { color: var(--text-2); font-size: 0.88em; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.session-card.clickable:hover { border-color: color-mix(in srgb, var(--tone) 60%, var(--border)); }
+.session-card .card-hit { position: absolute; inset: 0; z-index: 1; cursor: pointer; background: none; border: 0; border-radius: inherit; }
+.session-card .card-hit:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+.session-card button { position: relative; z-index: 2; }
 .session-card footer { margin-top: auto; }
 .session-card .agent-says { background: var(--surface); border-radius: 10px; padding: 8px 10px; font-size: 0.9em; white-space: pre-line; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
 .background-tasks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; font-size: 0.85em; color: var(--text-2); }
@@ -854,3 +858,36 @@ kbd { display: inline-grid; place-items: center; min-width: 24px; height: 22px; 
 .run-result { white-space: pre-wrap; max-width: 90ch; }
 .run-actions { flex-shrink: 0; }
 @media (max-width: 1100px) { .run-list > .run-row { flex-direction: column; } }
+
+/* session details */
+.ud-title { display: flex; align-items: center; gap: 12px; }
+.ud-title > span:nth-child(2) { display: flex; flex-direction: column; gap: 2px; }
+.ud-title .small { font-weight: 400; font-family: var(--font); letter-spacing: 0; }
+.ud-title .badge { font-size: 0.75rem; }
+.ud-task { color: var(--text-2); overflow-wrap: anywhere; }
+.ud-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.ud-model { background: var(--accent-soft); color: var(--accent-text); }
+.ud-hero { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.ud-hero section { border-radius: 16px; padding: 16px 18px; display: flex; flex-direction: column; gap: 6px; position: relative; overflow: hidden; }
+.ud-hero h3 { font-size: 0.85em; font-weight: 550; font-family: inherit; letter-spacing: 0; }
+.ud-hero strong { font-family: var(--font-display); font-size: 2rem; font-weight: 650; line-height: 1.1; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+.ud-hero section > span { font-size: 0.85em; margin-top: auto; }
+.ud-cost { background: var(--accent-grad); color: #fff; box-shadow: 0 16px 40px -18px var(--accent-glow); }
+.ud-cost::after { content: ""; position: absolute; right: -40px; top: -40px; width: 140px; height: 140px; border-radius: 50%; background: rgba(255, 255, 255, 0.12); }
+.ud-context { background: var(--surface-2); border: 1px solid var(--border); }
+.ud-context h3, .ud-context > span { color: var(--text-2); }
+.ud-meter { height: 8px; border-radius: 99px; background: var(--surface-3); overflow: hidden; }
+.ud-meter i { display: block; height: 100%; min-width: 4px; border-radius: inherit; background: var(--tone); transition: width 0.3s; }
+.ud-h { font-size: 0.95rem; margin-top: 4px; }
+.ud-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin: 0; }
+.ud-grid.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.ud-stat { background: var(--surface-2); border: 1px solid var(--border); border-radius: 12px; padding: 9px 11px; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.ud-stat dt { color: var(--text-2); font-size: 0.8em; }
+.ud-stat dd { margin: 0; font-weight: 650; font-size: 1.1em; font-variant-numeric: tabular-nums; }
+.ud-stat .small { font-size: 0.75em; }
+.ud-models { width: 100%; border-collapse: collapse; font-size: 0.92em; }
+.ud-models th { text-align: left; font-weight: 500; color: var(--text-3); font-size: 0.88em; }
+.ud-models th, .ud-models td { padding: 6px 4px; border-bottom: 1px solid var(--border); font-variant-numeric: tabular-nums; }
+.ud-models :is(th, td):not(:first-child) { text-align: right; }
+@media (prefers-reduced-motion: reduce) { .ud-meter i { transition: none; } }
+

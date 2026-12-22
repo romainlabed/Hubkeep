@@ -1,5 +1,5 @@
 //! Tauri commands called by the UI. Errors are returned as strings for display.
-use crate::{assistant, db, health, integration, launcher, runs, settings::Settings, toast, tools, Shared};
+use crate::{assistant, db, health, integration, launcher, runs, settings::Settings, toast, tools, usage, Shared};
 use base64::Engine;
 use serde_json::{json, Value};
 use tauri::State;
@@ -126,7 +126,8 @@ pub fn get_project(state: State<Shared>, id: i64) -> R<Value> {
             (SELECT count(*) FROM items i WHERE i.project_id = p.id AND i.status IN ('todo','doing','review')) AS open_items,
             (SELECT count(*) FROM items i WHERE i.project_id = p.id AND i.status = 'inbox') AS inbox
             FROM projects p WHERE p.id = ?1", &[&id]).map_err(e)?;
-        let sessions = db::query(&conn, "SELECT * FROM sessions WHERE project_id = ?1 ORDER BY started_at DESC", &[&id]).map_err(e)?;
+        let sessions = db::query(&conn, "SELECT s.*, p.name AS project_name, p.color AS project_color, p.logo_path AS project_logo FROM sessions s JOIN projects p ON p.id = s.project_id
+            WHERE s.project_id = ?1 ORDER BY s.started_at DESC", &[&id]).map_err(e)?;
         let events = db::query(&conn, "SELECT * FROM events WHERE project_id = ?1 ORDER BY id DESC LIMIT 200", &[&id]).map_err(e)?;
         (project, sessions, events)
     };
@@ -363,6 +364,13 @@ pub fn capture(state: State<Shared>, project_id: Option<i64>, note: String, file
 pub async fn resume_session(state: State<'_, Shared>, id: String) -> R<&'static str> {
     let s = state.inner().clone();
     tokio::task::spawn_blocking(move || launcher::resume(&s, &id)).await.map_err(e)?.map_err(e)
+}
+
+#[tauri::command]
+pub async fn session_usage(state: State<'_, Shared>, id: String) -> R<Option<Value>> {
+    let s = state.inner().clone();
+    // a long session's transcript weighs up to 100 MB
+    tokio::task::spawn_blocking(move || usage::session(&s, &id)).await.map_err(e)?.map_err(e)
 }
 
 #[tauri::command]

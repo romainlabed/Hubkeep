@@ -14,6 +14,7 @@ mod settings;
 mod terminal;
 mod toast;
 mod tools;
+mod usage;
 mod winctl;
 
 use rusqlite::Connection;
@@ -283,6 +284,7 @@ pub fn run() {
             commands::read_attachment,
             commands::capture,
             commands::resume_session,
+            commands::session_usage,
             commands::launch_item,
             commands::delete_session,
             commands::summarize_session,

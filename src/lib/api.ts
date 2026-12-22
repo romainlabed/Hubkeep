@@ -84,6 +84,8 @@ export type Session = {
   id: string;
   project_id: number;
   project_name?: string;
+  project_color?: string | null;
+  project_logo?: string | null;
   cwd: string;
   branch: string | null;
   state: SessionState;
@@ -95,6 +97,28 @@ export type Session = {
   started_at: string;
   last_event_at: string;
   ended_at: string | null;
+};
+
+export type Tokens = { input: number; cache_write: number; cache_read: number; output: number; thinking: number }; // thinking is part of output
+
+/** Read from the session's Claude Code transcripts, subagents included. Costs are API prices in dollars. */
+export type SessionUsage = {
+  model: string | null;
+  effort: string | null;
+  fast: boolean;
+  version: string | null;
+  context: number;
+  context_window: number | null;
+  tokens: Tokens;
+  cost: number;
+  cost_complete: boolean; // false: the price of a model is not known
+  models: { model: string; tokens: Tokens; cost: number | null; calls: number }[];
+  subagents: number;
+  subagent_cost: number;
+  turns: number;
+  active_ms: number;
+  tool_calls: number;
+  compactions: number;
 };
 
 export type HubEvent = { id: number; session_id: string | null; project_id: number | null; project_name?: string; kind: string; detail: string | null; at: string };
@@ -192,6 +216,7 @@ export const api = {
   capture: (projectId: number | null, note: string, files: Upload[]) => invoke<number>("capture", { projectId, note, files }),
   resumeSession: (id: string) => invoke<"focused" | "opened" | "not_found">("resume_session", { id }),
   launchItem: (id: number) => invoke<void>("launch_item", { id }),
+  sessionUsage: (id: string) => invoke<SessionUsage | null>("session_usage", { id }),
   deleteSession: (id: string) => invoke<void>("delete_session", { id }),
   summarizeSession: (id: string) => invoke<string>("summarize_session", { id }),
   listChats: (projectId: number | null) => invoke<Chat[]>("list_chats", { projectId }),

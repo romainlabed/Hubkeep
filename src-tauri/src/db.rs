@@ -36,6 +36,33 @@ CREATE TABLE IF NOT EXISTS events (
   detail TEXT,
   at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS session_hours (
+  session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  day TEXT NOT NULL,
+  hour INTEGER NOT NULL,
+  model TEXT NOT NULL,
+  cost REAL NOT NULL,
+  sub_cost REAL NOT NULL,
+  saved REAL NOT NULL,
+  unpriced INTEGER NOT NULL,
+  calls INTEGER NOT NULL,
+  input INTEGER NOT NULL,
+  cache_write INTEGER NOT NULL,
+  cache_read INTEGER NOT NULL,
+  output INTEGER NOT NULL,
+  thinking INTEGER NOT NULL,
+  work_ms INTEGER NOT NULL,
+  turns INTEGER NOT NULL,
+  PRIMARY KEY (session_id, day, hour, model)
+);
+CREATE INDEX IF NOT EXISTS session_hours_day ON session_hours(day);
+CREATE TABLE IF NOT EXISTS session_tools (
+  session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  day TEXT NOT NULL,
+  tool TEXT NOT NULL,
+  uses INTEGER NOT NULL,
+  PRIMARY KEY (session_id, day, tool)
+);
 CREATE INDEX IF NOT EXISTS events_project ON events(project_id, at);
 CREATE TABLE IF NOT EXISTS items (
   id INTEGER PRIMARY KEY,
