@@ -1,5 +1,5 @@
 //! Tauri commands called by the UI. Errors are returned as strings for display.
-use crate::{assistant, db, health, integration, launcher, settings::Settings, tools, Shared};
+use crate::{assistant, db, health, integration, launcher, runs, settings::Settings, tools, Shared};
 use base64::Engine;
 use serde_json::{json, Value};
 use tauri::State;
@@ -50,10 +50,8 @@ pub fn save_settings(state: State<Shared>, settings: Settings) -> R<Vec<String>>
     settings.save(&state.settings_path()).map_err(e)?;
     *state.settings.write().unwrap() = settings.clone();
     let mut warnings = vec![];
-    if old.capture_shortcut != settings.capture_shortcut {
-        if let Some(err) = crate::apply_shortcut(&state.app, &settings.capture_shortcut) {
-            warnings.push(format!("shortcut: {err}"));
-        }
+    if old.capture_shortcut != settings.capture_shortcut || old.capture_screenshot_shortcut != settings.capture_screenshot_shortcut {
+        warnings.extend(crate::apply_shortcuts(&state.app, &settings).into_iter().map(|k| format!("shortcut:{k}")));
     }
     if old.autostart != settings.autostart {
         crate::apply_autostart(&state.app, settings.autostart);
@@ -205,6 +203,7 @@ pub fn list_items(state: State<Shared>, project_id: Option<i64>, status: Option<
 #[tauri::command]
 pub fn run_tool(state: State<Shared>, name: String, args: Value) -> R<String> {
     let blocks = tools::call(&state, &name, &args).map_err(e)?;
+    runs::after_tool(&state, &name, &args, &blocks);
     Ok(blocks.into_iter().filter_map(|b| if let tools::Block::Text(t) = b { Some(t) } else { None }).collect::<Vec<_>>().join("\n"))
 }
 
@@ -348,17 +347,9 @@ pub fn capture(state: State<Shared>, project_id: Option<i64>, note: String, file
     for f in files {
         save_attachment(&state, id, &f.name, &f.mime, &f.data)?;
     }
-    state.emit_changed();
     // the raw capture is already saved: triage runs in the background and can only improve it
-    if state.settings().auto_triage && assistant::has_active_key(&state) {
-        let s = state.inner().clone();
-        tauri::async_runtime::spawn(async move {
-            if let Err(err) = assistant::triage_capture(&s, id).await {
-                let _ = db::log_event(&s.db.lock().unwrap(), None, None, "triage_failed", &format!("#{id} {err}"));
-            }
-            s.emit_changed();
-        });
-    }
+    runs::note_arrived(&state, id);
+    state.emit_changed();
     Ok(id)
 }
 
@@ -483,24 +474,40 @@ pub async fn send_chat(state: State<'_, Shared>, chat_id: i64, text: String, fil
 }
 
 #[tauri::command]
-pub async fn triage_inbox(state: State<'_, Shared>, project_id: Option<i64>) -> R<String> {
-    let project = project_id.and_then(|id| {
-        let conn = state.db.lock().unwrap();
-        conn.query_row("SELECT id, name FROM projects WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).ok()
-    });
-    let scope = match &project {
-        Some((id, name)) => format!("of project \"{name}\" (id {id})"),
-        None => "(all projects)".into(),
-    };
-    let instruction = format!(
-        "Triage the inbox {scope}. Call get_inbox, then for each note: pick the right project (use list_projects if the note has none or the wrong one), \
-a kind (bug, idea, improvement or task), a short specific title, a clean body with what the note and screenshots show, a priority, and set status to \"todo\" with update_item. \
-For actionable items, add a mini-plan with set_plan. If two notes describe the same thing, keep one and set the other to \"wontfix\" with a body saying which item it duplicates. \
-Finish with a short summary of what you created."
-    );
-    let r = assistant::one_shot(&state, project, instruction).await.map_err(e);
+pub fn triage_inbox(state: State<Shared>, project_id: Option<i64>) -> R<usize> {
+    assistant::active_key(&state).map_err(e)?;
+    let n = runs::enqueue_inbox(&state.db.lock().unwrap(), project_id, false).map_err(e)?;
+    state.runs_wake.notify_one();
     state.emit_changed();
-    r
+    Ok(n)
+}
+
+/// The Assistant page: latest run of each ticket and the key in use (never its secret).
+#[tauri::command]
+pub fn assistant_runs(state: State<Shared>) -> R<Value> {
+    runs::overview(&state).map_err(e)
+}
+
+/// Ask the assistant to correct a ticket. Without a prompt, triage it again.
+#[tauri::command]
+pub fn revise_item(state: State<Shared>, id: i64, prompt: Option<String>) -> R<()> {
+    assistant::active_key(&state).map_err(e)?;
+    let prompt = prompt.as_deref().map(str::trim).filter(|p| !p.is_empty());
+    let queued = runs::enqueue(&state.db.lock().unwrap(), id, if prompt.is_some() { "revise" } else { "triage" }, prompt).map_err(e)?;
+    if !queued {
+        return Err(format!("the assistant is already working on item #{id}"));
+    }
+    state.runs_wake.notify_one();
+    state.emit_changed();
+    Ok(())
+}
+
+/// False when the ticket changed after the run: the UI then asks before forcing.
+#[tauri::command]
+pub fn undo_run(state: State<Shared>, id: i64, force: bool) -> R<bool> {
+    let done = runs::undo(&state.db.lock().unwrap(), id, force).map_err(e)?;
+    state.emit_changed();
+    Ok(done)
 }
 
 #[tauri::command]

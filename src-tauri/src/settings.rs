@@ -12,6 +12,9 @@ pub struct AiKey {
     pub model: String,    // empty = the Assistant model settings (anthropic only)
 }
 
+const CAPTURE_SHORTCUT: &str = "CommandOrControl+Shift+H";
+const SCREENSHOT_SHORTCUT: &str = "CommandOrControl+Shift+J";
+
 const OLD_RESUME: &str = r#"wt.exe -w 0 nt --title "{title}" wsl.exe -d {distro} --cd "{cwd}" -- {shell} -lic "claude --resume {session}""#;
 const OLD_LAUNCH: &str = r#"wt.exe -w 0 nt --title "{title}" wsl.exe -d {distro} --cd "{cwd}" -- {shell} -lic "claude \"$(cat '{prompt_file}')\"""#;
 
@@ -30,9 +33,10 @@ pub struct Settings {
     pub autostart: bool,
     pub start_minimized: bool,
     pub capture_shortcut: String,
-    pub capture_screenshot: bool,  // the shortcut first opens the Windows snipping tool, the shot is attached
+    pub capture_screenshot_shortcut: String, // opens the Windows snipping tool first, the shot is attached
     pub capture_keys: Vec<String>, // key combos sent once the capture window is open (e.g. start a dictation tool)
-    pub auto_triage: bool,         // the assistant turns each capture into a clean ticket
+    pub auto_triage: bool,         // the assistant turns each inbox note into a clean ticket as soon as it arrives
+    pub triage_interval_min: u32,  // it also checks the inbox this often; 0 = never
     // Server / integration
     pub port: u16,
     pub wsl_distro: String, // empty = default distro
@@ -81,10 +85,11 @@ impl Default for Settings {
             close_to_tray: true,
             autostart: false,
             start_minimized: false,
-            capture_shortcut: "CommandOrControl+Shift+H".into(),
-            capture_screenshot: false,
+            capture_shortcut: CAPTURE_SHORTCUT.into(),
+            capture_screenshot_shortcut: SCREENSHOT_SHORTCUT.into(),
             capture_keys: vec![],
             auto_triage: true,
+            triage_interval_min: 15,
             port: 47821,
             wsl_distro: String::new(),
             roots: vec![],
@@ -121,10 +126,16 @@ impl Default for Settings {
 
 impl Settings {
     pub fn load(path: &Path) -> Self {
-        let mut s: Self = std::fs::read_to_string(path)
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
+        let raw: serde_json::Value = std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        let mut s: Self = serde_json::from_value(raw.clone()).unwrap_or_default();
+        // one shortcut with a "screenshot first" switch became two shortcuts: the user's own keeps doing what it did
+        if raw.get("capture_shortcut").is_some() && raw.get("capture_screenshot_shortcut").is_none() {
+            let other = if s.capture_shortcut == SCREENSHOT_SHORTCUT { CAPTURE_SHORTCUT } else { SCREENSHOT_SHORTCUT };
+            s.capture_screenshot_shortcut = other.into();
+            if raw["capture_screenshot"] == true && !s.capture_shortcut.is_empty() {
+                std::mem::swap(&mut s.capture_shortcut, &mut s.capture_screenshot_shortcut);
+            }
+        }
         // untouched old default commands move to the new ones; customized ones are left alone
         let d = Self::default();
         if s.resume_command == OLD_RESUME { s.resume_command = d.resume_command; }
@@ -154,6 +165,26 @@ mod tests {
         assert!(s.resume_command.contains("--suppressApplicationTitle"));
         assert_eq!(s.launch_command, "custom");
         assert!(s.auto_triage && s.ai_keys.is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn splits_the_capture_shortcut() {
+        let dir = std::env::temp_dir().join(format!("hk-shortcuts-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("settings.json");
+        let load = |v: serde_json::Value| {
+            std::fs::write(&p, v.to_string()).unwrap();
+            let s = Settings::load(&p);
+            (s.capture_shortcut, s.capture_screenshot_shortcut)
+        };
+        let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+        assert_eq!(load(serde_json::json!({})), pair(CAPTURE_SHORTCUT, SCREENSHOT_SHORTCUT));
+        assert_eq!(load(serde_json::json!({"capture_shortcut": "Alt+C", "capture_screenshot": false})), pair("Alt+C", SCREENSHOT_SHORTCUT));
+        assert_eq!(load(serde_json::json!({"capture_shortcut": "Alt+C", "capture_screenshot": true})), pair(SCREENSHOT_SHORTCUT, "Alt+C"));
+        assert_eq!(load(serde_json::json!({"capture_shortcut": SCREENSHOT_SHORTCUT, "capture_screenshot": true})), pair(CAPTURE_SHORTCUT, SCREENSHOT_SHORTCUT));
+        assert_eq!(load(serde_json::json!({"capture_shortcut": "", "capture_screenshot": true})), pair("", SCREENSHOT_SHORTCUT));
+        assert_eq!(load(serde_json::json!({"capture_shortcut": "Alt+C", "capture_screenshot_shortcut": ""})), pair("Alt+C", ""));
         let _ = std::fs::remove_dir_all(dir);
     }
 }

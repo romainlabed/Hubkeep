@@ -27,6 +27,7 @@ export const EVENT_META: Record<string, { label: [string, string]; icon: ReactEl
   recap_skipped: { label: ["recap skipped", "récap ignoré"], icon: <SkipForward size={14} />, tone: "muted" },
   triaged: { label: ["capture triaged", "capture triée"], icon: <Wand2 size={14} />, tone: "good" },
   triage_failed: { label: ["capture triage failed", "échec du tri d'une capture"], icon: <AlertTriangle size={14} />, tone: "bad" },
+  item_revised: { label: ["ticket corrected by the assistant", "ticket corrigé par l'assistant"], icon: <Wand2 size={14} />, tone: "good" },
   focused: { label: ["terminal tab opened", "onglet du terminal ouvert"], icon: <AppWindow size={14} />, tone: "info" },
 };
 

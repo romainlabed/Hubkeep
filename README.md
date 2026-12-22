@@ -28,8 +28,8 @@ You run several Claude Code agents across a handful of projects. One waits for a
 - 📁 **Projects**: a card per repository with its README, health (last commit, uncommitted changes, open PRs), full session history and one-click **resume** of any past session.
 - 🗂️ **A GitHub-style backlog**: tickets with labels, priorities, due dates, plans, screenshots and comments, on a board (inbox, to do, in progress, in review, done) or as a list.
 - 🤖 **Agents in the loop**: through MCP, agents report their task, claim tickets, comment and send you a message when they need you.
-- ⚡ **Quick capture** from anywhere: a global shortcut, an optional screenshot first and key combos after (e.g. start voice typing). Unsaved captures are kept until you cancel them.
-- ✨ **Built-in assistant** (Claude, or any OpenAI-compatible API: OpenAI, Gemini, Mistral, OpenRouter, Ollama): triages each capture into a ticket an agent can pick up, writes plans, session summaries and daily recaps.
+- ⚡ **Quick capture** from anywhere: one global shortcut for a note, another that takes a screenshot first, and key combos after (e.g. start voice typing). Unsaved captures are kept until you cancel them.
+- ✨ **Built-in assistant** (Claude, or any OpenAI-compatible API: OpenAI, Gemini, Mistral, OpenRouter, Ollama): triages each capture into a ticket an agent can pick up, writes plans, session summaries and daily recaps. Its own page shows the ticket in progress, the queue and everything it handled: correct a ticket with a prompt, or undo.
 - 🔔 **Notifications**: a bell panel plus Windows notifications when an agent finishes, waits or risks a conflict.
 
 Everything stays on your machine: a local SQLite database and a local server on `127.0.0.1`.
@@ -177,7 +177,7 @@ Each tool has its own switch in **Settings → MCP server**, with *Allow all* an
 
 ## Settings
 
-Everything is configurable and saves on its own: theme, accent color, language (English, French), density and text size; start with Windows and minimize to tray; the quick-capture shortcut; project roots and grouping folders; the terminal commands used to resume a session or launch an agent from a ticket; assistant model, effort and token cap; which notifications fire; recap schedule and health refresh; automatic updates.
+Everything is configurable and saves on its own: theme, accent color, language (English, French), density and text size; start with Windows and minimize to tray; the two quick-capture shortcuts; when the assistant triages the inbox; project roots and grouping folders; the terminal commands used to resume a session or launch an agent from a ticket; assistant model, effort and token cap; which notifications fire; recap schedule and health refresh; automatic updates.
 
 ## Your data
 

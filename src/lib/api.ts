@@ -10,9 +10,10 @@ export type Settings = {
   autostart: boolean;
   start_minimized: boolean;
   capture_shortcut: string;
-  capture_screenshot: boolean;
+  capture_screenshot_shortcut: string;
   capture_keys: string[];
   auto_triage: boolean;
+  triage_interval_min: number;
   port: number;
   wsl_distro: string;
   roots: string[];
@@ -115,6 +116,28 @@ export type Item = {
   attachments: { id: number; file_name: string; mime: string }[];
 };
 
+/** Latest thing the assistant did (or is doing) on a ticket. */
+export type Run = {
+  id: number;
+  item_id: number;
+  parent_item: number | null; // the ticket being triaged when this one was created
+  kind: "triage" | "revise" | "created";
+  prompt: string | null;
+  state: "queued" | "running" | "done" | "failed" | "undone";
+  step: string | null; // tool being called
+  result: string | null;
+  error: string | null;
+  created_at: string;
+  started_at: string | null;
+  ended_at: string | null;
+  can_undo: number;
+  title: string;
+  item_kind: Item["kind"];
+  item_status: Item["status"];
+  project_id: number | null;
+  project_name: string | null;
+};
+
 export type Comment = { id: number; author: string; body: string; at: string };
 export type Recap = { id: number; period: string; content: string; at: string };
 export type Chat = { id: number; project_id: number | null; title: string; created_at: string };
@@ -174,7 +197,10 @@ export const api = {
   deleteChat: (id: number) => invoke<void>("delete_chat", { id }),
   getChat: (id: number) => invoke<ChatMessage[]>("get_chat", { id }),
   sendChat: (chatId: number, text: string, files: Upload[]) => invoke<string>("send_chat", { chatId, text, files }),
-  triageInbox: (projectId: number | null) => invoke<string>("triage_inbox", { projectId }),
+  triageInbox: (projectId: number | null) => invoke<number>("triage_inbox", { projectId }),
+  assistantRuns: () => invoke<{ runs: Run[]; key: AiKey | null }>("assistant_runs"),
+  reviseItem: (id: number, prompt: string | null) => invoke<void>("revise_item", { id, prompt }), // no prompt = triage again
+  undoRun: (id: number, force: boolean) => invoke<boolean>("undo_run", { id, force }), // false = the ticket changed since
   planItem: (id: number) => invoke<string>("plan_item", { id }),
   generateRecap: (period: string) => invoke<string>("generate_recap", { period }),
   listRecaps: () => invoke<Recap[]>("list_recaps"),

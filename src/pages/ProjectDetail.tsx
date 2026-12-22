@@ -102,7 +102,7 @@ export function ProjectDetail({ id, tab, go, dormantDays }: { id: number; tab?: 
             <section className="panel">
               <div className="section-head">
                 <h2><Inbox size={16} /> {t("inbox")}</h2>
-                <button className="btn small" disabled={triage.busy} onClick={() => triage.run(() => api.triageInbox(id))}>
+                <button className="btn small" disabled={triage.busy} onClick={() => triage.run(async () => { if (await api.triageInbox(id)) go({ name: "assistant" }); })}>
                   {triage.busy && <Spinner />} {t("triage")}
                 </button>
               </div>

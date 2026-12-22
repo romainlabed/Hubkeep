@@ -7,6 +7,7 @@ mod integration;
 mod launcher;
 mod mcp;
 mod paths;
+mod runs;
 mod scheduler;
 mod server;
 mod settings;
@@ -16,12 +17,12 @@ mod winctl;
 use rusqlite::Connection;
 use settings::Settings;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager};
-use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use tauri_plugin_notification::NotificationExt;
 
 #[derive(Clone, Default, serde::Serialize)]
@@ -38,6 +39,7 @@ pub struct AppState {
     pub data_dir: PathBuf,
     pub wsl: RwLock<WslInfo>,
     pub server_error: RwLock<Option<String>>,
+    pub runs_wake: tokio::sync::Notify, // a run was queued for the assistant
 }
 
 impl AppState {
@@ -86,49 +88,52 @@ fn show_main(app: &AppHandle) {
     }
 }
 
-static CAPTURING: AtomicBool = AtomicBool::new(false);
+/// Number of capture shortcut presses: a new press takes over from one still waiting for a snip or sending keys.
+static CAPTURE: AtomicU32 = AtomicU32::new(0);
 
-/// Quick capture from the global shortcut, with the actions chosen in Settings:
-/// a screenshot first, then the capture window, then key combos (e.g. start a dictation tool).
-fn quick_capture(app: &AppHandle) {
-    if CAPTURING.swap(true, Ordering::SeqCst) {
-        // pressed again while waiting for a snip: open the window now; a late screenshot is added to the draft
-        show_main(app);
-        let _ = app.emit("hub://capture", serde_json::json!({"files": []}));
-        return;
-    }
+/// Quick capture from a global shortcut: with `shot`, a screenshot first (no screenshot, no capture);
+/// then the capture window, then the key combos chosen in Settings (e.g. start a dictation tool).
+fn quick_capture(app: &AppHandle, shot: bool) {
+    let press = CAPTURE.fetch_add(1, Ordering::SeqCst) + 1;
+    let superseded = || CAPTURE.load(Ordering::SeqCst) != press;
     let state = app.state::<Shared>().inner().clone();
     let s = state.settings();
     let mut files = vec![];
-    if s.capture_screenshot {
-        match winctl::screenshot(&state.data_dir.join("attachments")) {
+    if shot {
+        match winctl::screenshot(&state.data_dir.join("attachments"), superseded) {
             Ok(Some(png)) => {
                 use base64::Engine;
                 files.push(serde_json::json!({"name": format!("capture-{}.png", chrono::Local::now().format("%Y%m%d-%H%M%S")), "mime": "image/png", "data": base64::engine::general_purpose::STANDARD.encode(png)}));
             }
-            Ok(None) => {}
-            Err(err) => eprintln!("screenshot: {err}"),
+            Ok(None) => return,
+            Err(err) => {
+                state.notify("Hubkeep", &format!("{} : {err}", if s.language == "en" { "Screenshot failed" } else { "Capture d'écran impossible" }));
+                return;
+            }
         }
     }
     show_main(app);
     let _ = app.emit("hub://capture", serde_json::json!({"files": files}));
     for combo in s.capture_keys.iter().filter(|c| !c.trim().is_empty()) {
         std::thread::sleep(std::time::Duration::from_millis(600)); // let the window take focus first
+        if superseded() {
+            return;
+        }
         if let Err(err) = winctl::send_keys(combo) {
             eprintln!("capture keys: {err}");
         }
     }
-    CAPTURING.store(false, Ordering::SeqCst);
 }
 
-/// (Re)register the quick-capture shortcut from settings. Returns an error message for the UI.
-pub fn apply_shortcut(app: &AppHandle, shortcut: &str) -> Option<String> {
+/// (Re)register both capture shortcuts from settings. Returns the ones that could not be registered.
+pub fn apply_shortcuts(app: &AppHandle, s: &Settings) -> Vec<String> {
     let gs = app.global_shortcut();
     let _ = gs.unregister_all();
-    if shortcut.trim().is_empty() {
-        return None;
-    }
-    gs.register(shortcut).err().map(|e| e.to_string())
+    [&s.capture_shortcut, &s.capture_screenshot_shortcut]
+        .into_iter()
+        .filter(|k| !k.trim().is_empty() && gs.register(k.as_str()).is_err())
+        .cloned()
+        .collect()
 }
 
 pub fn apply_autostart(app: &AppHandle, enabled: bool) {
@@ -151,10 +156,12 @@ pub fn run() {
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--minimized"])))
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
-                .with_handler(|app, _shortcut, event| {
+                .with_handler(|app, shortcut, event| {
                     if event.state() == ShortcutState::Pressed {
+                        let plain = app.state::<Shared>().settings().capture_shortcut.parse::<Shortcut>().ok();
+                        let shot = plain.as_ref() != Some(shortcut);
                         let app = app.clone();
-                        std::thread::spawn(move || quick_capture(&app));
+                        std::thread::spawn(move || quick_capture(&app, shot));
                     }
                 })
                 .build(),
@@ -176,6 +183,7 @@ pub fn run() {
                 data_dir,
                 wsl: RwLock::new(WslInfo::default()),
                 server_error: RwLock::new(None),
+                runs_wake: tokio::sync::Notify::new(),
             });
             app.manage(state.clone());
             assistant::migrate_legacy_key(&state);
@@ -186,6 +194,8 @@ pub fn run() {
 
             tauri::async_runtime::spawn(server::serve(state.clone()));
             tauri::async_runtime::spawn(scheduler::run(state.clone()));
+            runs::recover(&state.db.lock().unwrap())?;
+            tauri::async_runtime::spawn(runs::worker(state.clone()));
 
             let show = MenuItem::with_id(app, "show", "Hubkeep", true, None::<&str>)?;
             let capture = MenuItem::with_id(app, "capture", "Capture", true, None::<&str>)?;
@@ -212,8 +222,8 @@ pub fn run() {
                 })
                 .build(app)?;
 
-            if let Some(err) = apply_shortcut(&handle, &settings.capture_shortcut) {
-                eprintln!("shortcut: {err}");
+            for k in apply_shortcuts(&handle, &settings) {
+                eprintln!("shortcut already taken: {k}");
             }
             apply_autostart(&handle, settings.autostart);
             let minimized = settings.start_minimized || std::env::args().any(|a| a == "--minimized");
@@ -262,6 +272,9 @@ pub fn run() {
             commands::get_chat,
             commands::send_chat,
             commands::triage_inbox,
+            commands::assistant_runs,
+            commands::revise_item,
+            commands::undo_run,
             commands::plan_item,
             commands::generate_recap,
             commands::list_recaps,

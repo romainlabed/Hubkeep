@@ -85,6 +85,16 @@ export function SettingsPage({ settings, onChange, tab }: { settings: Settings; 
   const select = (k: keyof Settings, label: Txt, options: [string, Txt][], help?: Txt) =>
     field(label, <Select value={s[k] as string} label={tr(label)} options={options.map(([v, l]) => ({ value: v, label: tr(l) }))} onChange={(v) => set(k, v as never)} />, help);
   const recLabels = { assign: tr(L("Assign a shortcut", "Assigner un raccourci")), press: tr(L("Press the keys… (Esc to cancel)", "Appuie sur les touches… (Échap pour annuler)")), win: tr(L("Add the Windows key (Windows keeps some Win combos for itself)", "Ajouter la touche Windows (Windows garde certains combos Win pour lui)")) };
+  const shortcut = (k: "capture_shortcut" | "capture_screenshot_shortcut", label: Txt, help: Txt) =>
+    field(label, (
+      <span className="row gap">
+        <ShortcutRecorder value={s[k]} onChange={(v) => set(k, v)} lang={lang} requireModifier labels={recLabels} />
+        {s[k] && <button className="icon-btn" onClick={() => set(k, "")} aria-label={tr(L("Clear", "Effacer"))}><X size={14} /></button>}
+      </span>
+    ), help);
+  // the same-shortcut case has its own message next to the fields
+  const noteText = (n: string) => !n.startsWith("shortcut:") ? n : s.capture_shortcut === s.capture_screenshot_shortcut ? null
+    : `${n.slice(9).replace("CommandOrControl", "Ctrl")} : ${tr(L("already used by another app, pick another shortcut.", "déjà utilisé par une autre application, choisis un autre raccourci."))}`;
   const list = (k: "roots" | "group_folders" | "ignored_folders", label: Txt, help?: Txt) =>
     field(label, <textarea className="mono" rows={3} value={s[k].join("\n")} onChange={(e) => set(k, e.target.value.split("\n").map((x) => x.trim()).filter(Boolean))} />, help);
 
@@ -96,7 +106,7 @@ export function SettingsPage({ settings, onChange, tab }: { settings: Settings; 
         ))}
       </nav>
       <div className="settings-body">
-        {notes.filter((n) => n !== "restart").map((n) => <p key={n} className="notice danger">{n}</p>)}
+        {notes.filter((n) => n !== "restart").map(noteText).filter(Boolean).map((n) => <p key={n} className="notice danger">{n}</p>)}
         {notes.includes("restart") && <p className="notice">{tr(L("Restart Hubkeep to use the new port. The hooks follow on their own; update the MCP command in Claude Code.", "Redémarre Hubkeep pour utiliser le nouveau port. Les hooks suivent tout seuls ; mets à jour la commande MCP dans Claude Code."))}</p>}
 
         {section === "appearance" && (
@@ -133,13 +143,9 @@ export function SettingsPage({ settings, onChange, tab }: { settings: Settings; 
         {section === "capture" && (
           <>
             <h2>{tr(L("Quick capture", "Capture rapide"))}</h2>
-            {field(L("Quick capture shortcut", "Raccourci de capture rapide"), (
-              <span className="row gap">
-                <ShortcutRecorder value={s.capture_shortcut} onChange={(v) => set("capture_shortcut", v)} lang={lang} requireModifier labels={recLabels} />
-                {s.capture_shortcut && <button className="icon-btn" onClick={() => set("capture_shortcut", "")} aria-label={tr(L("Clear", "Effacer"))}><X size={14} /></button>}
-              </span>
-            ), L("Works everywhere in Windows. Click the button, then press the keys.", "Fonctionne partout dans Windows. Clique sur le bouton, puis appuie sur les touches."))}
-            {toggle("capture_screenshot", L("Take a screenshot first", "Prendre d'abord une capture d'écran"), L("The shortcut opens the Windows snipping tool; the shot is attached to the capture. Escape skips it.", "Le raccourci ouvre l'outil Capture d'écran de Windows ; la capture est jointe. Échap pour s'en passer."))}
+            {shortcut("capture_shortcut", L("Shortcut without a screenshot", "Raccourci sans capture d'écran"), L("Works everywhere in Windows. Click the button, then press the keys.", "Fonctionne partout dans Windows. Clique sur le bouton, puis appuie sur les touches."))}
+            {shortcut("capture_screenshot_shortcut", L("Shortcut with a screenshot", "Raccourci avec capture d'écran"), L("Opens the Windows snipping tool first; the shot is attached. Escape cancels everything.", "Ouvre d'abord l'outil Capture d'écran de Windows ; l'image est jointe. Échap annule tout."))}
+            {s.capture_shortcut && s.capture_shortcut === s.capture_screenshot_shortcut && <p className="notice danger">{tr(L("Both shortcuts are the same: only the one without a screenshot works.", "Les deux raccourcis sont identiques : seul celui sans capture d'écran fonctionne."))}</p>}
             {field(L("Then press these keys", "Puis appuyer sur ces touches"), (
               <div className="key-list">
                 {s.capture_keys.map((k, i) => (
@@ -161,7 +167,7 @@ export function SettingsPage({ settings, onChange, tab }: { settings: Settings; 
                 <button className="btn small ghost" onClick={() => set("capture_keys", [...s.capture_keys, ""])}><Plus size={14} /> {tr(L("Add a key combo", "Ajouter un combo de touches"))}</button>
               </div>
             ), L("Sent in order once the capture window is open, e.g. Win+H to start Windows voice typing.", "Envoyés dans l'ordre une fois la fenêtre de capture ouverte, ex. Win+H pour lancer la saisie vocale de Windows."))}
-            {toggle("auto_triage", L("Let the assistant triage each capture", "Faire trier chaque capture par l'assistant"), L("Picks the project, the kind and a title, and rewrites the note as a prompt an agent can take over through MCP. Your original note is kept. Needs an API key.", "Choisit le projet, le type et un titre, et réécrit la note en prompt qu'un agent peut reprendre via le MCP. Ta note d'origine est gardée. Nécessite une clé API."))}
+            {toggle("auto_triage", L("Let the assistant triage each new note", "Faire trier chaque nouvelle note par l'assistant"), L("Picks the project, the kind and a title, and rewrites the note as a prompt an agent can take over through MCP. Your original note is kept. Needs an API key.", "Choisit le projet, le type et un titre, et réécrit la note en prompt qu'un agent peut reprendre via le MCP. Ta note d'origine est gardée. Nécessite une clé API."))}
           </>
         )}
 
