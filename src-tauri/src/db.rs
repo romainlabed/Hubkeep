@@ -36,6 +36,33 @@ CREATE TABLE IF NOT EXISTS events (
   detail TEXT,
   at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS session_hours (
+  session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  day TEXT NOT NULL,
+  hour INTEGER NOT NULL,
+  model TEXT NOT NULL,
+  cost REAL NOT NULL,
+  sub_cost REAL NOT NULL,
+  saved REAL NOT NULL,
+  unpriced INTEGER NOT NULL,
+  calls INTEGER NOT NULL,
+  input INTEGER NOT NULL,
+  cache_write INTEGER NOT NULL,
+  cache_read INTEGER NOT NULL,
+  output INTEGER NOT NULL,
+  thinking INTEGER NOT NULL,
+  work_ms INTEGER NOT NULL,
+  turns INTEGER NOT NULL,
+  PRIMARY KEY (session_id, day, hour, model)
+);
+CREATE INDEX IF NOT EXISTS session_hours_day ON session_hours(day);
+CREATE TABLE IF NOT EXISTS session_tools (
+  session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  day TEXT NOT NULL,
+  tool TEXT NOT NULL,
+  uses INTEGER NOT NULL,
+  PRIMARY KEY (session_id, day, tool)
+);
 CREATE INDEX IF NOT EXISTS events_project ON events(project_id, at);
 CREATE TABLE IF NOT EXISTS items (
   id INTEGER PRIMARY KEY,
@@ -118,9 +145,18 @@ pub fn migrate(conn: &Connection) -> anyhow::Result<()> {
     conn.execute_batch(SCHEMA)?;
     // columns added after the first release: ALTER fails when they already exist, which is fine
     for sql in ["ALTER TABLE items ADD COLUMN labels TEXT NOT NULL DEFAULT '[]'", "ALTER TABLE items ADD COLUMN due_date TEXT", "ALTER TABLE items ADD COLUMN claimed_by TEXT",
-        "ALTER TABLE projects ADD COLUMN logo_path TEXT", "ALTER TABLE projects ADD COLUMN color TEXT"] {
+        "ALTER TABLE projects ADD COLUMN logo_path TEXT", "ALTER TABLE projects ADD COLUMN color TEXT",
+        "ALTER TABLE sessions ADD COLUMN pid INTEGER", "ALTER TABLE sessions ADD COLUMN message TEXT", "ALTER TABLE sessions ADD COLUMN background TEXT",
+        "ALTER TABLE sessions ADD COLUMN context_window INTEGER", "ALTER TABLE sessions ADD COLUMN counted_at TEXT",
+        "ALTER TABLE sessions ADD COLUMN est_min INTEGER", "ALTER TABLE sessions ADD COLUMN est_max INTEGER",
+        "ALTER TABLE sessions ADD COLUMN worked_s INTEGER NOT NULL DEFAULT 0", "ALTER TABLE sessions ADD COLUMN state_since INTEGER"] {
         let _ = conn.execute(sql, []);
     }
+    // time worked on the current task; a trigger because the state changes in many places
+    conn.execute_batch("CREATE TRIGGER IF NOT EXISTS sessions_worked AFTER UPDATE OF state ON sessions WHEN old.state != new.state BEGIN
+        UPDATE sessions SET state_since = unixepoch(),
+          worked_s = worked_s + CASE WHEN old.state IN ('working','background') THEN max(0, unixepoch() - coalesce(old.state_since, unixepoch())) ELSE 0 END
+        WHERE id = new.id; END;")?;
     Ok(())
 }
 

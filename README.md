@@ -24,13 +24,16 @@ See every Claude Code session live, keep a backlog per project, and let your age
 
 You run several Claude Code agents across a handful of projects. One waits for a permission in a terminal you forgot, two others work in the same checkout, and the bug you spotted this morning lives in a sticky note. **Hubkeep** collects all of that in one desktop app:
 
-- 🟢 **Live dashboard**: every session with its project, branch, current task and state (working, waiting for you, idle).
+- 📊 **The week in numbers**: API cost equivalent, work time, tokens and sessions over 7 days against the 7 before, per day and per project.
+- 🟢 **Live dashboard**: how far each agent is in its task, from its own time estimate, and every session with its project, branch, current task, question or last message, and state (waiting for you, working, background task, idle). Open jumps to the agent's Windows Terminal tab.
+- 📊 **Stats**: API cost equivalent, work time, tokens, sessions and turns over any period, by project, model or hour, with drag to zoom, a 12-month calendar, and the most expensive sessions and most used tools.
+- 💰 **Session details**: click a session to see its model and effort, how full its context is, its tokens and what they would have cost on the API, subagents included.
 - 📁 **Projects**: a card per repository with its README, health (last commit, uncommitted changes, open PRs), full session history and one-click **resume** of any past session.
 - 🗂️ **A GitHub-style backlog**: tickets with labels, priorities, due dates, plans, screenshots and comments, on a board (inbox, to do, in progress, in review, done) or as a list.
 - 🤖 **Agents in the loop**: through MCP, agents report their task, claim tickets, comment and send you a message when they need you.
 - ⚡ **Quick capture** from anywhere: one global shortcut for a note, another that takes a screenshot first, and key combos after (e.g. start voice typing). Unsaved captures are kept until you cancel them.
 - ✨ **Built-in assistant** (Claude, or any OpenAI-compatible API: OpenAI, Gemini, Mistral, OpenRouter, Ollama): triages each capture into a ticket an agent can pick up, writes plans, session summaries and daily recaps. Its own page shows the ticket in progress, the queue and everything it handled: correct a ticket with a prompt, or undo.
-- 🔔 **Notifications**: a bell panel plus Windows notifications when an agent finishes, waits or risks a conflict.
+- 🔔 **Notifications**: a bell panel plus Windows notifications with the project's logo when an agent asks something, needs a permission, or has completely finished (never while a background shell still runs). Click one to open the agent's terminal.
 
 Everything stays on your machine: a local SQLite database and a local server on `127.0.0.1`.
 
@@ -128,7 +131,7 @@ flowchart LR
   UI -. "assistant, summaries, recaps" .-> API
 ```
 
-1. **Hooks tell Hubkeep what happens.** At startup Hubkeep adds a few hooks to `~/.claude/settings.json` in your WSL distro (after a backup). Claude Code then posts `SessionStart`, `UserPromptSubmit`, `Notification`, `Stop` and `SessionEnd` events to `POST /hooks`. Hubkeep attaches each session to a project from its folder (a worktree in `<Name>.worktrees/<branch>` belongs to `<Name>`), tracks its state and warns when two agents share the main checkout. A hook never blocks an agent: it times out in 3 seconds and ignores errors when Hubkeep is closed.
+1. **Hooks tell Hubkeep what happens.** At startup Hubkeep adds a few hooks to `~/.claude/settings.json` in your WSL distro (after a backup). Claude Code then posts its session, prompt, question, permission and stop events to `POST /hooks` ([full list](docs/hooks.md)). Hubkeep attaches each session to a project from its folder (a worktree in `<Name>.worktrees/<branch>` belongs to `<Name>`), tracks its state and warns when two agents share the main checkout. A hook never blocks an agent: it times out in 3 seconds and ignores errors when Hubkeep is closed.
 2. **MCP lets agents act.** `POST /mcp` is an MCP server (streamable HTTP). Agents use it to report their task, read the backlog, claim and comment on tickets, and message you. You choose which tools they get.
 3. **The assistant uses the same tools.** The built-in assistant calls the same functions as your agents, so the app, the assistant and MCP never drift apart.
 
@@ -165,12 +168,12 @@ Each tool has its own switch in **Settings → MCP server**, with *Allow all* an
 | `list_events` | read | The event log, filtered by type, period, session or text |
 | `list_sessions` | read | Which agents work where, on what, and what they claimed |
 | `list_recaps` | read | Daily and weekly recaps |
-| `report_task` | write | Report the current task of a session (live dashboard) |
+| `report_task` | write | Report the current task of a session, with a time estimate that drives its progress bar |
 | `add_item` · `update_item` | write | Create and edit tickets (status, priority, labels, due date, project) |
 | `set_plan` | write | Attach a step-by-step plan to a ticket |
 | `claim_item` | write | Claim or release a ticket so other agents leave it alone |
 | `add_comment` | write | Comment on a ticket (markdown) |
-| `notify_user` | write | Send you a message: bell panel and Windows notification |
+| `notify_user` | write | Send you a message in the bell panel |
 | `update_project` · `register_project` | write | Edit or register a project |
 | `set_project_logo` | write | Give a project its logo (an image from its repository) or its color |
 | `delete_item` | write | Delete a ticket permanently. **Off by default** |

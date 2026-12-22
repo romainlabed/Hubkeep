@@ -78,21 +78,52 @@ export type Project = {
   total_sessions: number;
 };
 
-export type SessionState = "idle" | "working" | "waiting" | "ended";
+export type SessionState = "idle" | "working" | "waiting" | "background" | "ended"; // background: turn over, a shell or subagent still runs
 
 export type Session = {
   id: string;
   project_id: number;
   project_name?: string;
+  project_color?: string | null;
+  project_logo?: string | null;
   cwd: string;
   branch: string | null;
   state: SessionState;
   task: string | null;
   last_prompt: string | null;
+  message: string | null; // what the agent asks, or its last message
+  claimed?: string; // JSON list of its tickets, {id, title}
+  background: string | null; // JSON list of what still runs
+  est_min: number | null; // the agent's estimate for its task, in minutes
+  est_max: number | null;
+  worked_s: number; // time worked on the task before the current state
+  state_since: number | null; // unix seconds
   summary: string | null;
   started_at: string;
   last_event_at: string;
   ended_at: string | null;
+};
+
+export type Tokens = { input: number; cache_write: number; cache_read: number; output: number; thinking: number }; // thinking is part of output
+
+/** Read from the session's Claude Code transcripts, subagents included. Costs are API prices in dollars. */
+export type SessionUsage = {
+  model: string | null;
+  effort: string | null;
+  fast: boolean;
+  version: string | null;
+  context: number;
+  context_window: number | null;
+  tokens: Tokens;
+  cost: number;
+  cost_complete: boolean; // false: the price of a model is not known
+  models: { model: string; tokens: Tokens; cost: number | null; calls: number }[];
+  subagents: number;
+  subagent_cost: number;
+  turns: number;
+  active_ms: number;
+  tool_calls: number;
+  compactions: number;
 };
 
 export type HubEvent = { id: number; session_id: string | null; project_id: number | null; project_name?: string; kind: string; detail: string | null; at: string };
@@ -144,16 +175,31 @@ export type Chat = { id: number; project_id: number | null; title: string; creat
 export type ChatMessage = { role: "user" | "assistant"; text: string; tools: string[]; images: number; at: string };
 export type Upload = { name: string; mime: string; data: string };
 
+/** What was used over some time by one project with one model ("" for what has no model: time, turns, sessions). */
+export type UsageRow = {
+  project: number; model: string; cost: number; sub_cost: number; saved: number; unpriced: number; calls: number;
+  input: number; cache_write: number; cache_read: number; output: number; thinking: number; tokens: number;
+  work_ms: number; turns: number; sessions: number;
+};
+
+export type Stats = {
+  days: (UsageRow & { day: string })[]; // whole history, every project
+  // the rest: only the range and the project asked for
+  hours: (UsageRow & { weekday: number; hour: number })[]; // weekday 0 = Sunday
+  projects: { id: number; name: string; color: string | null; logo_path: string | null }[];
+  tools: { tool: string; uses: number }[];
+  sessions: (Session & { cost: number; tokens: number; work_ms: number })[];
+  events: { prompts: number; waits: number };
+};
+
 export type Dashboard = {
   sessions: Session[];
   recent: Session[];
   events: HubEvent[];
-  stats: { projects: number; open_items: number; inbox: number; done_week: number };
+  stats: { inbox: number };
   recap: Recap | null;
   server_error: string | null;
-  daily: { day: string; sessions: number; done: number }[];
   backlog: { inbox: number; todo: number; doing: number; review: number; done: number };
-  top: { id: number; name: string; color: string | null; logo_path: string | null; sessions: number }[];
 };
 
 export type Integration = {
@@ -173,6 +219,7 @@ export const api = {
   mcpTools: () => invoke<{ name: string; description: string }[]>("mcp_tools"),
   defaultSettings: () => invoke<Settings>("default_settings"),
   saveSettings: (settings: Settings) => invoke<string[]>("save_settings", { settings }),
+  stats: (from: string, to: string, project: number | null) => invoke<Stats>("stats", { from, to, project }),
   dashboard: () => invoke<Dashboard>("dashboard"),
   listProjects: () => invoke<Project[]>("list_projects"),
   projectReadme: (id: number) => invoke<string | null>("project_readme", { id }),
@@ -188,8 +235,9 @@ export const api = {
   deleteAttachment: (id: number) => invoke<void>("delete_attachment", { id }),
   readAttachment: (id: number) => invoke<string>("read_attachment", { id }),
   capture: (projectId: number | null, note: string, files: Upload[]) => invoke<number>("capture", { projectId, note, files }),
-  resumeSession: (id: string) => invoke<boolean>("resume_session", { id }), // true = an open tab was focused
+  resumeSession: (id: string) => invoke<"focused" | "opened" | "not_found">("resume_session", { id }),
   launchItem: (id: number) => invoke<void>("launch_item", { id }),
+  sessionUsage: (id: string) => invoke<SessionUsage | null>("session_usage", { id }),
   deleteSession: (id: string) => invoke<void>("delete_session", { id }),
   summarizeSession: (id: string) => invoke<string>("summarize_session", { id }),
   listChats: (projectId: number | null) => invoke<Chat[]>("list_chats", { projectId }),
@@ -209,6 +257,7 @@ export const api = {
   deleteAiKeySecret: (id: string) => invoke<void>("delete_ai_key_secret", { id }),
   revealAiKey: (id: string) => invoke<string | null>("reveal_ai_key", { id }),
   hasApiKey: () => invoke<boolean>("has_api_key"),
+  saveProjectIcon: (id: number, png: string) => invoke<void>("save_project_icon", { id, png }),
   projectLogo: (id: number) => invoke<string | null>("project_logo", { id }),
   setProjectLogo: (id: number, file: Upload | null) => invoke<void>("set_project_logo", { id, file }),
   integration: () => invoke<Integration>("integration_status"),

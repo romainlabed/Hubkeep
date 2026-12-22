@@ -9,6 +9,7 @@ export const EVENT_META: Record<string, { label: [string, string]; icon: ReactEl
   session_end: { label: ["ended a session", "a terminé une session"], icon: <CircleStop size={14} />, tone: "muted" },
   task: { label: ["task", "tâche"], icon: <ListChecks size={14} />, tone: "info" },
   waiting: { label: ["is waiting", "attend une réponse"], icon: <Hourglass size={14} />, tone: "warn" },
+  agent_error: { label: ["stopped on an error", "s'est arrêté sur une erreur"], icon: <AlertTriangle size={14} />, tone: "bad" },
   item_added: { label: ["new item", "nouveau ticket"], icon: <FilePlus2 size={14} />, tone: "accent" },
   item_updated: { label: ["item updated", "ticket mis à jour"], icon: <Pencil size={14} />, tone: "accent" },
   captured: { label: ["captured", "capture"], icon: <Camera size={14} />, tone: "accent" },

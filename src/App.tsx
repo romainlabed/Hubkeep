@@ -5,6 +5,7 @@ import { Sidebar, TitleBar, type Page } from "./components/Shell";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { api, type Settings, type Upload } from "./lib/api";
 import { useLive } from "./lib/hooks";
+import { useProjectIcons } from "./lib/projectIcon";
 import { LangContext } from "./lib/i18n";
 import { AssistantPage } from "./pages/Assistant";
 import { Dashboard } from "./pages/Dashboard";
@@ -14,6 +15,7 @@ import { Toaster } from "./components/controls";
 import { ProjectDetail } from "./pages/ProjectDetail";
 import { Projects } from "./pages/Projects";
 import { SettingsPage } from "./pages/Settings";
+import { StatsPage } from "./pages/Stats";
 
 function useSystemDark() {
   const mq = window.matchMedia("(prefers-color-scheme: dark)");
@@ -41,6 +43,8 @@ export default function App() {
       un.then((f) => f());
     };
   }, []);
+
+  useProjectIcons();
 
   useEffect(() => {
     if (!settings) return;
@@ -71,6 +75,7 @@ export default function App() {
           <main className="main">
             <UpdateBanner enabled={settings.auto_update} />
             {page.name === "dashboard" && <Dashboard go={setPage} />}
+            {page.name === "stats" && <StatsPage key={page.tab} go={setPage} day={page.tab} />}
             {page.name === "projects" && <Projects go={setPage} dormantDays={settings.dormant_days} />}
             {page.name === "project" && page.projectId && <ProjectDetail id={page.projectId} tab={page.tab} go={setPage} dormantDays={settings.dormant_days} />}
             {page.name === "inbox" && <InboxPage go={setPage} />}

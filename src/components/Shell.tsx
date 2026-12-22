@@ -1,19 +1,20 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getVersion } from "@tauri-apps/api/app";
-import { Bell, BellOff, Bot, Hourglass, FolderKanban, Inbox, LayoutDashboard, Minus, Moon, NotebookText, Plus, Settings, Square, Sun, X } from "lucide-react";
+import { BarChart3, Bell, BellOff, Bot, Hourglass, FolderKanban, Inbox, LayoutDashboard, Minus, Moon, NotebookText, Plus, Settings, Square, Sun, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, type Dashboard, type Item } from "../lib/api";
 import { eventMeta } from "../lib/events";
 import { timeAgo } from "../lib/format";
+import { AgentsButton } from "./AgentsPanel";
 import { Popover } from "./controls";
+import { openTerminal } from "./Sessions";
 import { useLang, useT } from "../lib/i18n";
 
-export type Page = { name: "dashboard" | "projects" | "project" | "inbox" | "assistant" | "recaps" | "settings"; projectId?: number; tab?: string };
+export type Page = { name: "dashboard" | "stats" | "projects" | "project" | "inbox" | "assistant" | "recaps" | "settings"; projectId?: number; tab?: string };
 
 export function TitleBar({ dash, theme, onTheme, go }: { dash: Dashboard | null; theme: "light" | "dark"; onTheme: () => void; go: (p: Page) => void }) {
   const t = useT();
   const w = getCurrentWindow();
-  const working = dash?.sessions.filter((s) => s.state === "working").length ?? 0;
   const waiting = dash?.sessions.filter((s) => s.state === "waiting").length ?? 0;
   const serverOk = dash ? !dash.server_error : true;
   const bell = useRef<HTMLButtonElement>(null);
@@ -25,11 +26,7 @@ export function TitleBar({ dash, theme, onTheme, go }: { dash: Dashboard | null;
         <span data-tauri-drag-region>Hubkeep</span>
       </div>
       <div className="tb-info" data-tauri-drag-region>
-        {working > 0 && (
-          <button className="tb-text" onClick={() => go({ name: "dashboard" })} title={t("activeAgents")}>
-            <Bot size={14} /> {working} {t("tbWorking")}
-          </button>
-        )}
+        <AgentsButton dash={dash} go={go} />
         <button className={`tb-text tb-live ${serverOk ? "" : "bad"}`} onClick={() => go({ name: "settings", tab: "integration" })} title={dash?.server_error ?? t("tbServerOk")}>
           <span className="tb-dot" /> {serverOk ? t("tbOnline") : t("tbOffline")}
         </button>
@@ -59,6 +56,7 @@ export function Sidebar({ page, go, inboxCount, onCapture }: { page: Page; go: (
   }, []);
   const nav: [Page["name"], ReactNode, string, number?][] = [
     ["dashboard", <LayoutDashboard size={18} />, t("dashboard")],
+    ["stats", <BarChart3 size={18} />, t("stats")],
     ["projects", <FolderKanban size={18} />, t("projects")],
     ["inbox", <Inbox size={18} />, t("inbox"), inboxCount],
     ["assistant", <Bot size={18} />, t("assistant")],
@@ -85,7 +83,7 @@ export function Sidebar({ page, go, inboxCount, onCapture }: { page: Page; go: (
   );
 }
 
-const NOTIFY_KINDS = ["agent_message", "waiting", "conflict", "session_end", "summary", "item_added", "captured", "agent_launched"];
+const NOTIFY_KINDS = ["agent_message", "agent_error", "waiting", "conflict", "session_end", "summary", "item_added", "captured", "agent_launched"];
 
 /** Bell panel: agents waiting for the user, latest inbox notes, recent notable events. */
 function Notifications({ anchor, dash, go, onClose }: { anchor: HTMLElement; dash: Dashboard | null; go: (p: Page) => void; onClose: () => void }) {
@@ -114,9 +112,9 @@ function Notifications({ anchor, dash, go, onClose }: { anchor: HTMLElement; das
           <section>
             <h4>{t("waitingForYou")}</h4>
             {waiting.map((s) => (
-              <button key={s.id} className="notif-row tone-warn" onClick={() => go({ name: "project", projectId: s.project_id })}>
+              <button key={s.id} className="notif-row tone-warn" onClick={() => { onClose(); openTerminal(s, t); }}>
                 <span className="feed-ico"><Hourglass size={13} /></span>
-                <span className="notif-text"><b>{s.project_name}</b><span className="clamp">{s.task || s.last_prompt || "—"}</span></span>
+                <span className="notif-text"><b>{s.project_name}</b><span className="clamp">{s.message || s.task || s.last_prompt || "—"}</span></span>
                 <time>{timeAgo(s.last_event_at, lang)}</time>
               </button>
             ))}
