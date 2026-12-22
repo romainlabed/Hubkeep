@@ -14,6 +14,8 @@ description: Publier une version de Hubkeep (installeurs signés, release GitHub
 
 ## Pièges
 
+- `main` est protégée (activé le 2026-12-15) : PR obligatoire (0 approbation), CI `app` verte avant merge, pas de force push ni de suppression ; l'admin peut contourner. Donc le bump de version passe par une PR. Release ensuite depuis le worktree sur une branche qui suit `origin/main` à jour (`git switch -c release-X.Y.Z --track origin/main`), pas depuis le checkout principal.
+
 - Clé de signature : `%USERPROFILE%\.tauri\hubkeep.key` (mot de passe vide). Ne jamais la commiter ni la régénérer : la clé publique est dans `tauri.conf.json`, en changer casse la mise à jour des installations existantes.
 - Générer une clé (nouveau projet uniquement) depuis PowerShell, sans `-p` : `npx.cmd tauri signer generate --ci -w $env:USERPROFILE\.tauri\<app>.key`. Via `cmd.exe /c "... -p \"\""`, les guillemets deviennent le mot de passe et le build échoue avec « Wrong password for that key ».
 - `gh` : celui de Windows s'il existe, sinon celui de WSL (déjà connecté), avec conversion des chemins via `wslpath`.
