@@ -1,9 +1,9 @@
 //! Claude Code hook events -> sessions, events, notifications.
-use crate::{assistant, db, paths, terminal, toast::Toast, AppState, Shared};
+use crate::{assistant, convo, db, paths, settings::Settings, terminal, toast::Toast, AppState, Shared};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-fn truncate(s: &str, n: usize) -> String {
+pub fn truncate(s: &str, n: usize) -> String {
     if s.chars().count() <= n { s.to_string() } else { format!("{}…", s.chars().take(n).collect::<String>()) }
 }
 
@@ -86,7 +86,7 @@ fn still_running(ev: &Value) -> Vec<String> {
 }
 
 /// An agent's message as plain text: a notification shows Markdown marks as they are.
-fn plain(message: &str) -> String {
+pub fn plain(message: &str) -> String {
     message
         .lines()
         .map(|l| l.trim().trim_start_matches('#').trim_start().replace("**", "").replace('`', ""))
@@ -96,33 +96,44 @@ fn plain(message: &str) -> String {
 }
 
 /// The question an agent ends its message with, if any.
-fn closing_question(message: &str) -> Option<&str> {
+pub fn closing_question(message: &str) -> Option<&str> {
     message.lines().rev().find(|l| !l.trim().is_empty()).map(str::trim).filter(|l| l.ends_with('?'))
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Why {
+pub enum Why {
     Question,
     Permission,
     Error,
     Done,
 }
 
+impl Why {
+    pub fn wanted(self, s: &Settings) -> bool {
+        if self == Why::Done { s.notify_done } else { s.notify_waiting }
+    }
+
+    pub fn label(self, en: bool) -> &'static str {
+        match (self, en) {
+            (Why::Question, _) => "Question",
+            (Why::Permission, true) => "Permission needed",
+            (Why::Permission, false) => "Permission demandée",
+            (Why::Error, true) => "Stopped on an error",
+            (Why::Error, false) => "Arrêté sur une erreur",
+            (Why::Done, true) => "Done",
+            (Why::Done, false) => "Terminé",
+        }
+    }
+}
+
 /// Windows notification about an agent, unless the user already looks at its terminal.
 fn tell(state: &Shared, ctx: &Ctx, why: Why, text: &str) {
     let s = state.settings();
-    if !(if why == Why::Done { s.notify_done } else { s.notify_waiting }) {
+    // a conversation of the app tells the user itself
+    if !why.wanted(&s) || convo::of_session(&state.db.lock().unwrap(), &ctx.sid).is_some() {
         return;
     }
-    let what = match (why, s.language == "en") {
-        (Why::Question, _) => "Question",
-        (Why::Permission, true) => "Permission needed",
-        (Why::Permission, false) => "Permission demandée",
-        (Why::Error, true) => "Stopped on an error",
-        (Why::Error, false) => "Arrêté sur une erreur",
-        (Why::Done, true) => "Done",
-        (Why::Done, false) => "Terminé",
-    };
+    let what = why.label(s.language == "en");
     let (st, sid, project, title, body) = (state.clone(), ctx.sid.clone(), ctx.project, format!("{} · {what}", ctx.project_name), truncate(text, 240));
     // looking for the terminal takes a moment: the agent must not wait for it
     std::thread::spawn(move || {
@@ -199,6 +210,10 @@ pub fn handle(state: &Shared, ev: &Value) -> anyhow::Result<String> {
     let event = ev["hook_event_name"].as_str().unwrap_or("");
     let sid = ev["session_id"].as_str().unwrap_or("");
     anyhow::ensure!(paths::safe_session_id(sid), "invalid session_id");
+    let conversation = convo::of_session(&state.db.lock().unwrap(), sid);
+    if let Some((_, None)) = conversation {
+        return Ok(String::new()); // talking outside any project: not a project's session
+    }
     let s = state.settings();
     let mut reply = String::new();
     match event {
@@ -310,7 +325,8 @@ pub fn handle(state: &Shared, ev: &Value) -> anyhow::Result<String> {
             conn.execute("UPDATE sessions SET state = 'ended', ended_at = ?1, last_event_at = ?1 WHERE id = ?2", (db::now(), &ctx.sid))?;
             db::log_event(&conn, Some(&ctx.sid), Some(ctx.project), "session_end", ev["reason"].as_str().unwrap_or(""))?;
             drop(conn);
-            if s.auto_summarize {
+            // a conversation of the app closes and opens again many times
+            if s.auto_summarize && conversation.is_none() && assistant::may_work_alone(state) {
                 let st = state.clone();
                 let id = ctx.sid.clone();
                 tauri::async_runtime::spawn(async move {

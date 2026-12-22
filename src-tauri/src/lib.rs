@@ -1,5 +1,7 @@
+mod agents;
 mod assistant;
 mod commands;
+mod convo;
 mod db;
 mod health;
 mod hooks;
@@ -44,6 +46,7 @@ pub struct AppState {
     pub server_error: RwLock<Option<String>>,
     pub runs_wake: tokio::sync::Notify, // a run was queued for the assistant
     pub asked: Mutex<HashSet<String>>,  // sessions whose question was already announced
+    pub convos: convo::Convos,
 }
 
 impl AppState {
@@ -146,6 +149,16 @@ pub fn apply_shortcuts(app: &AppHandle, s: &Settings) -> Vec<String> {
         .collect()
 }
 
+/// Quit, after asking when an agent would be stopped in the middle of its work.
+fn ask_quit(app: &AppHandle) {
+    let busy = convo::busy(&app.state::<Shared>().db.lock().unwrap());
+    if busy == 0 {
+        return app.exit(0);
+    }
+    show_main(app);
+    let _ = app.emit("hub://quit", busy);
+}
+
 pub fn apply_autostart(app: &AppHandle, enabled: bool) {
     use tauri_plugin_autostart::ManagerExt;
     let al = app.autolaunch();
@@ -198,9 +211,9 @@ pub fn run() {
                 server_error: RwLock::new(None),
                 runs_wake: tokio::sync::Notify::new(),
                 asked: Mutex::new(HashSet::new()),
+                convos: convo::Convos::default(),
             });
             app.manage(state.clone());
-            assistant::migrate_legacy_key(&state);
 
             // WSL detection spawns a process: keep it off the UI thread.
             let s = state.clone();
@@ -216,6 +229,7 @@ pub fn run() {
             tauri::async_runtime::spawn(terminal::watch(state.clone()));
             tauri::async_runtime::spawn(scheduler::run(state.clone()));
             runs::recover(&state.db.lock().unwrap())?;
+            convo::recover(&state.db.lock().unwrap())?;
             tauri::async_runtime::spawn(runs::worker(state.clone()));
 
             let show = MenuItem::with_id(app, "show", "Hubkeep", true, None::<&str>)?;
@@ -233,7 +247,7 @@ pub fn run() {
                         show_main(app);
                         let _ = app.emit("hub://capture", ());
                     }
-                    "quit" => app.exit(0),
+                    "quit" => ask_quit(app),
                     _ => {}
                 })
                 .on_tray_icon_event(|tray, e| {
@@ -259,6 +273,9 @@ pub fn run() {
                 if state.settings().close_to_tray {
                     api.prevent_close();
                     let _ = window.hide();
+                } else {
+                    api.prevent_close();
+                    ask_quit(window.app_handle());
                 }
             }
         })
@@ -289,11 +306,6 @@ pub fn run() {
             commands::launch_item,
             commands::delete_session,
             commands::summarize_session,
-            commands::list_chats,
-            commands::create_chat,
-            commands::delete_chat,
-            commands::get_chat,
-            commands::send_chat,
             commands::triage_inbox,
             commands::assistant_runs,
             commands::revise_item,
@@ -302,18 +314,32 @@ pub fn run() {
             commands::generate_recap,
             commands::list_recaps,
             commands::refresh_health,
-            commands::set_ai_key_secret,
-            commands::delete_ai_key_secret,
-            commands::reveal_ai_key,
-            commands::has_api_key,
             commands::project_logo,
             commands::save_project_icon,
             commands::set_project_logo,
             commands::integration_status,
             commands::import_projects,
-            commands::usage_stats,
             commands::redetect_wsl,
+            commands::list_conversations,
+            commands::get_conversation,
+            commands::create_conversation,
+            commands::send_message,
+            commands::answer_ask,
+            commands::interrupt_conversation,
+            commands::update_conversation,
+            commands::delete_conversation,
+            commands::view_conversation,
+            commands::adopt_session,
+            commands::agents_info,
+            commands::refresh_agents,
+            commands::item_prompt,
+            commands::quit_app,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Hubkeep");
+        .build(tauri::generate_context!())
+        .expect("error while running Hubkeep")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                convo::shutdown(app.state::<Shared>().inner());
+            }
+        });
 }

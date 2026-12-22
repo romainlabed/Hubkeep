@@ -1,15 +1,18 @@
 import { getVersion } from "@tauri-apps/api/app";
 import { openPath, openUrl } from "@tauri-apps/plugin-opener";
 import { check } from "@tauri-apps/plugin-updater";
-import { Bell, Bot, CheckCircle2, Copy, Download, Eye, EyeOff, GripVertical, Info, KeyRound, Monitor, Network, Moon, NotebookText, Palette, Plug, Plus, RotateCcw, Sun, TerminalSquare, Trash2, X, XCircle, Zap } from "lucide-react";
-import { ReactNode, useEffect, useRef, useState } from "react";
+import { Bell, Bot, CheckCircle2, Copy, Download, GripVertical, Info, LayoutDashboard, Monitor, Network, Moon, NotebookText, PanelTop, Pipette, Palette, Plug, Plus, RotateCcw, Sun, TerminalSquare, X, XCircle, Zap } from "lucide-react";
+import { Fragment, ReactNode, useEffect, useRef, useState } from "react";
 import { Select, ShortcutRecorder, Slider, toast } from "../components/controls";
 import { installUpdate } from "../components/UpdateBanner";
-import { ErrorLine, Spinner } from "../components/ui";
-import { api, type AiKey, type Integration, type Settings } from "../lib/api";
-import { compact } from "../lib/format";
+import { AgentDots, BAR_STATES, QuotaItem, QuotaTicker } from "../components/TopBar";
+import { ErrorLine, Spinner, StateBadge } from "../components/ui";
+import { AGENT_IDS, AgentMark, AGENTS, problemKind, refreshAgents, refreshStale, useAgents, UsePill } from "../lib/agents";
+import { api, type AgentColors, type Integration, type Session, type Settings, type TopBar } from "../lib/api";
 import { useAction } from "../lib/hooks";
-import { useLang } from "../lib/i18n";
+import { timeAgo } from "../lib/format";
+import { useLang, useT } from "../lib/i18n";
+import { Choices, Problem } from "./Chat";
 
 // Settings carry many labels; they live here as [en, fr] to keep i18n.ts readable.
 const L = (en: string, fr: string) => ({ en, fr });
@@ -17,6 +20,8 @@ type Txt = { en: string; fr: string };
 
 const SECTIONS: [string, ReactNode, Txt][] = [
   ["appearance", <Palette size={16} />, L("Appearance", "Apparence")],
+  ["topbar", <PanelTop size={16} />, L("Top bar", "Barre du haut")],
+  ["dashboard", <LayoutDashboard size={16} />, L("Dashboard", "Tableau de bord")],
   ["general", <Monitor size={16} />, L("General", "Général")],
   ["capture", <Zap size={16} />, L("Quick capture", "Capture rapide")],
   ["integration", <Plug size={16} />, L("Integration", "Intégration")],
@@ -32,7 +37,6 @@ const SECTIONS: [string, ReactNode, Txt][] = [
 const moveTo = <T,>(a: T[], from: number, to: number) => { const b = [...a]; b.splice(to, 0, ...b.splice(from, 1)); return b; };
 
 const ACCENTS = ["#7c5cff", "#3b82f6", "#0ea5a4", "#16a34a", "#e11d74", "#f97316"];
-const MODELS = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2"];
 
 export function SettingsPage({ settings, onChange, tab }: { settings: Settings; onChange: (s: Settings) => void; tab?: string }) {
   const lang = useLang();
@@ -55,8 +59,8 @@ export function SettingsPage({ settings, onChange, tab }: { settings: Settings; 
   }, [tab]);
 
   // auto-save, debounced: every change applies without a Save button
-  const set = <K extends keyof Settings>(k: K, v: Settings[K]) => {
-    const next = { ...s, [k]: v };
+  const set: Common["set"] = (k: keyof Settings | Partial<Settings>, v?: unknown) => {
+    const next = typeof k === "string" ? { ...s, [k]: v } : { ...s, ...k };
     setS(next);
     onChange(next);
     clearTimeout(timer.current);
@@ -128,8 +132,12 @@ export function SettingsPage({ settings, onChange, tab }: { settings: Settings; 
             {select("language", L("Language", "Langue"), [["fr", L("Français", "Français")], ["en", L("English", "English")]], L("Also used by the assistant, summaries and recaps.", "Utilisée aussi par l'assistant, les résumés et les récaps."))}
             {select("density", L("Density", "Densité"), [["comfortable", L("Comfortable", "Confortable")], ["compact", L("Compact", "Compacte")]])}
             {slide("font_size", L("Text size", "Taille du texte"), { min: 11, max: 20, unit: L("px", "px") })}
+            <AgentColorFields s={s} set={set} tr={tr} field={field} def={defs?.agent_colors} />
           </>
         )}
+
+        {section === "topbar" && <TopBarSection s={s} set={set} tr={tr} field={field} def={defs?.top_bar} minutes={defs?.quota_refresh_min} />}
+        {section === "dashboard" && <DashboardSection s={s} set={set} tr={tr} field={field} def={defs?.dashboard_bar} minutes={defs?.quota_refresh_min} />}
 
         {section === "general" && (
           <>
@@ -178,6 +186,8 @@ export function SettingsPage({ settings, onChange, tab }: { settings: Settings; 
         {section === "agents" && (
           <>
             <h2>{tr(L("Agents & terminal", "Agents et terminal"))}</h2>
+            {select("chat_mode", L("What an agent may do in a new conversation", "Ce qu'un agent peut faire dans une nouvelle conversation"), [["ask", L("Ask for everything", "Tout demander")], ["edits", L("Edit files, ask for commands", "Fichiers oui, commandes à valider")], ["auto", L("Automatic (the agent decides)", "Automatique (l'agent décide)")]], L("Can be changed in each conversation. A file outside the working folder always asks, except in automatic. Claude and Codex run plain reading commands (ls, cat…) without asking.", "Modifiable dans chaque conversation. Un fichier hors du dossier de travail demande toujours, sauf en automatique. Claude et Codex lancent sans demander les simples commandes de lecture (ls, cat…)."))}
+            {toggle("chat_in_app", L("Open agents in Hubkeep", "Ouvrir les agents dans Hubkeep"), L("For “Launch an agent” and “Resume”. Off: Windows Terminal.", "Pour « Lancer un agent » et « Reprendre ». Désactivé : Windows Terminal."))}
             {text("shell", L("WSL shell", "Shell WSL"), L("Used to run claude (zsh, bash…).", "Sert à lancer claude (zsh, bash…)."), true)}
             {field(L("Resume command", "Commande de reprise"), <textarea className="mono" rows={3} value={s.resume_command} onChange={(e) => set("resume_command", e.target.value)} />, L("Variables: {distro} {cwd} {shell} {session} {title}", "Variables : {distro} {cwd} {shell} {session} {title}"))}
             {field(L("Launch-from-ticket command", "Commande de lancement depuis un ticket"), <textarea className="mono" rows={3} value={s.launch_command} onChange={(e) => set("launch_command", e.target.value)} />, L("Variables: {distro} {cwd} {shell} {prompt_file} {title}", "Variables : {distro} {cwd} {shell} {prompt_file} {title}"))}
@@ -216,7 +226,7 @@ export function SettingsPage({ settings, onChange, tab }: { settings: Settings; 
 
 type Common = {
   s: Settings;
-  set: <K extends keyof Settings>(k: K, v: Settings[K]) => void;
+  set: { <K extends keyof Settings>(k: K, v: Settings[K]): void; (p: Partial<Settings>): void };
   tr: (x: Txt) => string;
   field?: (label: Txt, control: ReactNode, help?: Txt) => ReactNode;
   slide?: (k: keyof Settings, label: Txt, o: { min: number; max: number; step?: number; unit?: Txt; format?: (n: number) => string }, help?: Txt) => ReactNode;
@@ -368,141 +378,38 @@ function McpSection({ s, set, tr, toggle }: Common) {
   );
 }
 
-// OpenAI-compatible providers differ only by their base URL
-const PROVIDERS: { id: string; provider: AiKey["provider"]; label: string; url: string; placeholder: string }[] = [
-  { id: "anthropic", provider: "anthropic", label: "Anthropic (Claude)", url: "", placeholder: "sk-ant-…" },
-  { id: "openai", provider: "openai", label: "OpenAI", url: "https://api.openai.com/v1", placeholder: "sk-…" },
-  { id: "gemini", provider: "openai", label: "Google Gemini", url: "https://generativelanguage.googleapis.com/v1beta/openai", placeholder: "AIza…" },
-  { id: "mistral", provider: "openai", label: "Mistral", url: "https://api.mistral.ai/v1", placeholder: "" },
-  { id: "openrouter", provider: "openai", label: "OpenRouter", url: "https://openrouter.ai/api/v1", placeholder: "sk-or-…" },
-  { id: "ollama", provider: "openai", label: "Ollama", url: "http://localhost:11434/v1", placeholder: "" },
-  { id: "custom", provider: "openai", label: "OpenAI-compatible", url: "", placeholder: "" },
-];
-const providerOf = (k: AiKey) => PROVIDERS.find((p) => p.provider === k.provider && (k.provider === "anthropic" || p.url === k.base_url)) ?? PROVIDERS[PROVIDERS.length - 1];
-
-function KeyCard({ k, active, onActivate, onDelete, tr }: { k: AiKey; active: boolean; onActivate: () => void; onDelete: () => void; tr: (x: Txt) => string }) {
-  const [secret, setSecret] = useState<string | null>(null); // shown only on demand
-  const [replace, setReplace] = useState("");
-  const a = useAction();
-  const p = providerOf(k);
-  return (
-    <div className={`ai-key ${active ? "active" : ""}`}>
-      <div className="ai-key-head">
-        <KeyRound size={16} />
-        <strong>{k.name}</strong>
-        <span className="badge">{p.label}</span>
-        {k.model && <span className="muted small mono">{k.model}</span>}
-        <span className="grow" />
-        {active ? <span className="badge ok-badge"><CheckCircle2 size={12} /> {tr(L("Active", "Active"))}</span> : <button className="btn small ghost" onClick={onActivate}>{tr(L("Use this key", "Utiliser cette clé"))}</button>}
-        <button className="icon-btn danger" onClick={() => confirm(tr(L(`Delete the key "${k.name}"?`, `Supprimer la clé « ${k.name} » ?`))) && onDelete()} aria-label={tr(L("Delete", "Supprimer"))}><Trash2 size={14} /></button>
-      </div>
-      {k.provider === "openai" && <div className="muted small mono">{k.base_url}</div>}
-      <div className="row gap">
-        <code className="ai-key-secret">{secret ?? "••••••••••••••••"}</code>
-        <button className="icon-btn" onClick={() => (secret !== null ? setSecret(null) : a.run(async () => setSecret((await api.revealAiKey(k.id)) ?? tr(L("(none)", "(aucune)")))))} aria-label={tr(L("Show the key", "Afficher la clé"))}>
-          {secret !== null ? <EyeOff size={14} /> : <Eye size={14} />}
-        </button>
-        <span className="grow" />
-        <input type="password" placeholder={tr(L("Replace the key…", "Remplacer la clé…"))} value={replace} onChange={(e) => setReplace(e.target.value)} />
-        <button className="btn small" disabled={!replace.trim()} onClick={() => a.run(async () => { await api.setAiKeySecret(k.id, replace); setReplace(""); setSecret(null); toast(tr(L("Key replaced", "Clé remplacée"))); })}>{tr(L("Save", "Enregistrer"))}</button>
-      </div>
-      <ErrorLine error={a.error} />
-    </div>
-  );
-}
-
-function AiKeys({ s, set, tr }: Common) {
-  const [draft, setDraft] = useState({ name: "", preset: "anthropic", url: "", model: "", secret: "" });
-  const a = useAction();
-  const preset = PROVIDERS.find((p) => p.id === draft.preset)!;
-  const active = s.ai_keys.find((k) => k.id === s.active_ai_key) ?? s.ai_keys[0];
-  const add = () => a.run(async () => {
-    const key: AiKey = { id: crypto.randomUUID(), name: draft.name.trim() || preset.label, provider: preset.provider, base_url: preset.provider === "openai" ? (draft.url.trim() || preset.url) : "", model: draft.model.trim() };
-    if (key.provider === "openai" && !key.base_url) throw tr(L("Give the API base URL.", "Indique l'URL de base de l'API."));
-    if (key.provider === "openai" && !key.model) throw tr(L("Give the model name.", "Indique le nom du modèle."));
-    if (draft.secret.trim()) await api.setAiKeySecret(key.id, draft.secret);
-    else if (key.provider === "anthropic") throw tr(L("Paste the API key.", "Colle la clé API."));
-    set("ai_keys", [...s.ai_keys, key]);
-    setDraft({ name: "", preset: draft.preset, url: "", model: "", secret: "" });
-  });
-  return (
-    <>
-      <h3>{tr(L("API keys", "Clés API"))}</h3>
-      <p className="muted small">{tr(L("Stored in the Windows Credential Manager, never in plain text. The active key runs the assistant, triage, summaries and recaps.", "Stockées dans le Gestionnaire d'identifiants Windows, jamais en clair. La clé active sert à l'assistant, au tri, aux résumés et aux récaps."))}</p>
-      <div className="ai-keys">
-        {s.ai_keys.map((k) => (
-          <KeyCard key={k.id} k={k} active={k.id === active?.id} tr={tr} onActivate={() => set("active_ai_key", k.id)}
-            onDelete={() => { api.deleteAiKeySecret(k.id); set("ai_keys", s.ai_keys.filter((x) => x.id !== k.id)); }} />
-        ))}
-        {s.ai_keys.length === 0 && <p className="muted">{tr(L("No key yet: the assistant is off.", "Aucune clé : l'assistant est désactivé."))}</p>}
-      </div>
-      <div className="panel ai-key-add">
-        <div className="row gap">
-          <Select value={draft.preset} label={tr(L("Provider", "Fournisseur"))} options={PROVIDERS.map((p) => ({ value: p.id, label: p.label }))} onChange={(v) => setDraft({ ...draft, preset: v })} />
-          <input placeholder={tr(L("Name (e.g. Personal Claude)", "Nom (ex. Claude perso)"))} value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
-        </div>
-        {preset.provider === "openai" && (
-          <div className="row gap">
-            <input className="mono grow" placeholder={preset.url || "https://…/v1"} value={draft.url} onChange={(e) => setDraft({ ...draft, url: e.target.value })} aria-label="base URL" />
-            <input className="mono" placeholder={tr(L("Model (required)", "Modèle (obligatoire)"))} value={draft.model} onChange={(e) => setDraft({ ...draft, model: e.target.value })} />
-          </div>
-        )}
-        <div className="row gap">
-          <input type="password" className="grow" placeholder={preset.placeholder || tr(L("API key (optional for a local server)", "Clé API (facultative pour un serveur local)"))} value={draft.secret} onChange={(e) => setDraft({ ...draft, secret: e.target.value })} />
-          <button className="btn primary" onClick={add}><Plus size={14} /> {tr(L("Add the key", "Ajouter la clé"))}</button>
-        </div>
-        <ErrorLine error={a.error} />
-      </div>
-    </>
-  );
-}
-
 function AssistantSection({ s, set, tr, field, slide, toggle }: Common) {
-  const lang = useLang();
-  const [usage, setUsage] = useState<{ day: string; input_tokens: number; output_tokens: number }[]>([]);
-  useEffect(() => {
-    api.usage().then(setUsage);
-  }, []);
-  const anthropic = (s.ai_keys.find((k) => k.id === s.active_ai_key) ?? s.ai_keys[0])?.provider !== "openai";
-  // keep a model typed in an older version selectable
-  const modelSelect = (k: "model" | "summary_model") => (
-    <Select value={s[k]} options={[...new Set([...MODELS, s[k]])].map((m) => ({ value: m, label: <span className="mono">{m}</span> }))} onChange={(v) => set(k, v)} />
-  );
-  const days = [...usage].reverse();
-  const max = Math.max(1, ...days.map((d) => d.input_tokens + d.output_tokens));
-
+  const t = useT();
+  const agents = useAgents();
+  const agent = s.assistant_agent;
+  const info = agents[agent];
+  const check = useAction();
+  useEffect(() => { check.run(refreshStale); }, []);
   return (
     <>
       <h2>{tr(L("Assistant", "Assistant"))}</h2>
-      <AiKeys s={s} set={set} tr={tr} toggle={toggle} />
-      <h3>{tr(L("Behavior", "Comportement"))}</h3>
-      {anthropic && field!(L("Assistant model", "Modèle de l'assistant"), modelSelect("model"), L("Claude keys without their own model use these.", "Les clés Claude sans modèle propre utilisent ceux-ci."))}
-      {anthropic && field!(L("Model for summaries and recaps", "Modèle des résumés et récaps"), modelSelect("summary_model"))}
-      {field!(L("Effort", "Effort"), (
-        <Select value={s.effort} label="effort" options={["low", "medium", "high", "xhigh", "max"].map((v) => ({ value: v, label: v }))} onChange={(v) => set("effort", v)} />
-      ), L("Higher effort thinks more and costs more.", "Plus d'effort réfléchit davantage et coûte plus."))}
+      <p className="muted small">{tr(L("The assistant prepares your tickets with one of your own tools, on your own plan: no API key. It reads the project and writes a detailed plan. It may only read: it never changes a file.", "L'assistant prépare tes tickets avec l'un de tes outils, sur ton abonnement : aucune clé API. Il lit le projet et écrit un plan détaillé. Il peut seulement lire : il ne modifie jamais un fichier."))}</p>
+      <div className="agent-picks" role="radiogroup" aria-label={t("cAgent")}>
+        {AGENT_IDS.map((id) => {
+          const a = agents[id];
+          return (
+            <button key={id} role="radio" aria-checked={id === agent} className={`agent-pick ai-${id} ${id === agent ? "on" : ""}`} onClick={() => id !== agent && set({ assistant_agent: id, assistant_model: "", assistant_effort: "", assistant_summary_model: "" })}>
+              <AgentMark agent={id} size={30} />
+              <span><b>{AGENTS[id].name}</b><small className={a?.error ? "bad" : ""}>{t(a?.error ? problemKind(a.error) ?? "cProblem" : a?.models.length ? "cReady" : "cChecking")}</small></span>
+            </button>
+          );
+        })}
+      </div>
+      {info?.error && <div className="notice danger new-problem"><Problem agent={agent} error={info.error} /><button className="btn small" disabled={check.busy} onClick={() => check.run(refreshAgents)}>{check.busy && <Spinner />} {t("cRecheck")}</button></div>}
+      {field!(L("For tickets and plans", "Pour les tickets et les plans"), (
+        <span className="row gap"><Choices agent={agent} info={info} className="" value={{ model: s.assistant_model, effort: s.assistant_effort }} onChange={(p) => set({ ...(p.model !== undefined && { assistant_model: p.model }), ...(p.effort !== undefined && { assistant_effort: p.effort }) })} /></span>
+      ), L("A stronger model reads the code better, and uses more of your plan.", "Un modèle plus fort lit mieux le code, et consomme plus de ton abonnement."))}
+      {field!(L("For summaries and recaps", "Pour les résumés et les récaps"), (
+        <Select value={s.assistant_summary_model} label={t("cModel")} options={[{ value: "", label: tr(L("The same model", "Le même modèle")) }, ...(info?.models ?? []).map((m) => ({ value: m.value, label: m.name }))]} onChange={(v) => set("assistant_summary_model", v)} />
+      ), L("A light model is enough.", "Un modèle léger suffit."))}
       {toggle("auto_summarize", L("Summarize each session when it ends", "Résumer chaque session à sa fin"))}
-      {slide!("daily_token_cap", L("Daily token cap", "Plafond quotidien de tokens"), { min: 0, max: 10_000_000, step: 100_000, unit: L("tokens", "tokens"), format: (n) => compact(n, lang) }, L("0 = unlimited.", "0 = illimité."))}
+      {slide!("assistant_max_use", L("Work alone up to", "Travailler seul jusqu'à"), { min: 10, max: 100, step: 5, unit: L("%", "%") }, L("Share of your plan already used. Above it, triage and session summaries no longer start by themselves; what you ask for always runs. 100 = never stops.", "Part de ton abonnement déjà utilisée. Au-delà, le tri et les résumés de session ne démarrent plus tout seuls ; ce que tu demandes se lance toujours. 100 = ne s'arrête jamais."))}
       {field!(L("Custom instructions", "Instructions personnalisées"), <textarea rows={4} value={s.assistant_instructions} onChange={(e) => set("assistant_instructions", e.target.value)} />, L("Added to the assistant's instructions (conventions, ticket style…).", "Ajoutées aux consignes de l'assistant (conventions, style des tickets…)."))}
-      <h3>{tr(L("Token usage, last 30 days", "Tokens consommés, 30 derniers jours"))}</h3>
-      {days.length === 0 ? <p className="muted">—</p> : (
-        <>
-          <div className="usage-chart" role="img" aria-label="usage">
-            {days.map((d) => {
-              const total = d.input_tokens + d.output_tokens;
-              return (
-                <div key={d.day} className="usage-col" title={`${d.day} : ${compact(total, lang)} tokens (${compact(d.input_tokens, lang)} in / ${compact(d.output_tokens, lang)} out)`}>
-                  <div className="usage-bar" style={{ height: `${(total / max) * 100}%` }} />
-                </div>
-              );
-            })}
-          </div>
-          <details>
-            <summary>{tr(L("Table", "Tableau"))}</summary>
-            <table className="table"><tbody>{usage.map((d) => <tr key={d.day}><td>{d.day}</td><td>{compact(d.input_tokens, lang)} in</td><td>{compact(d.output_tokens, lang)} out</td></tr>)}</tbody></table>
-          </details>
-        </>
-      )}
     </>
   );
 }
@@ -544,6 +451,170 @@ function About({ tr }: { tr: (x: Txt) => string }) {
         <button className="btn ghost" onClick={() => openPath(dir)}>{tr(L("Open data folder", "Ouvrir le dossier de données"))}</button>
       </div>
       <p className="muted small mono">{dir}</p>
+    </>
+  );
+}
+
+const SAMPLE = ([["waiting", "claude"], ["working", "claude"], ["working", "codex"], ["background", "claude"], ["idle", "antigravity"], ["idle", "claude"]] as const).map(([state, agent]) => ({ state, agent })) satisfies Pick<Session, "state" | "agent">[];
+
+const FEW: typeof SAMPLE = [{ state: "working", agent: "claude" }, { state: "working", agent: "codex" }, { state: "working", agent: "antigravity" }, { state: "idle", agent: "claude" }, { state: "idle", agent: "codex" }];
+const STATE_COLORS = ["#f5a524", "#ef4444", "#ec4899", "#a855f7", "#3b82f6", "#14b8a6", "#22b866", "#94a3b8"];
+
+type Field = (label: Txt, control: ReactNode, help?: Txt) => ReactNode;
+
+/** Which AIs, which limits and which look: for the title bar's quotas and for the dashboard's. */
+function QuotaFields({ bar, put, tr, field }: { bar: TopBar; put: (p: Partial<TopBar>) => void; tr: (x: Txt) => string; field: Field }) {
+  const name = (x: string): Txt => ({ en: x, fr: x });
+  const sw = (label: string, checked: boolean, onChange: (on: boolean) => void) => <input type="checkbox" className="switch" aria-label={label} checked={checked} onChange={(e) => onChange(e.target.checked)} />;
+  const toggle = (k: "quota_logo" | "quota_name" | "quota_short" | "quota_long" | "quota_reset", label: Txt) => field(label, sw(tr(label), bar[k], (on) => put({ [k]: on })));
+  const styles: [TopBar["quota_style"], Txt][] = [["ring", L("Ring", "Anneau")], ["bar", L("Bar", "Barre")], ["fill", L("Filled bubble", "Bulle remplie")], ["blocks", L("Blocks", "Blocs")], ["text", L("Number", "Chiffre")]];
+  return (
+    <>
+      {AGENT_IDS.map((id) => <Fragment key={id}>{field(name(AGENTS[id].name), <span className="row gap"><AgentMark agent={id} size={24} />{sw(AGENTS[id].name, bar.quota_agents.includes(id), (on) => put({ quota_agents: on ? [...bar.quota_agents, id] : bar.quota_agents.filter((x) => x !== id) }))}</span>)}</Fragment>)}
+      {field(L("Percentages", "Pourcentages"), (
+        <div className="looks" role="group" aria-label={tr(L("Percentages", "Pourcentages"))}>
+          {styles.map(([v, l]) => <button key={v} className={bar.quota_style === v ? "on" : ""} aria-pressed={bar.quota_style === v} onClick={() => put({ quota_style: v })}><span className="look-sample" aria-hidden><span className="tb-quota"><UsePill value={64} look={v}>5 h</UsePill></span></span>{tr(l)}</button>)}
+        </div>
+      ))}
+      {toggle("quota_logo", L("Logo", "Logo"))}
+      {toggle("quota_name", L("Name", "Nom"))}
+      {toggle("quota_short", L("Short limit (5 h)", "Limite courte (5 h)"))}
+      {toggle("quota_long", L("Long limit (7 days, 30 days)", "Limite longue (7 jours, 30 jours)"))}
+      {toggle("quota_reset", L("When it starts again", "Moment de la remise à zéro"))}
+    </>
+  );
+}
+
+/** How often the quotas are read: one setting, shown wherever quotas are set up. */
+function QuotaRefresh({ s, set, tr, field, def }: { s: Settings; set: Common["set"]; tr: (x: Txt) => string; field: Field; def?: number }) {
+  const t = useT();
+  const lang = useLang();
+  const info = useAgents();
+  const now = useAction();
+  const [, tick] = useState(0);
+  useEffect(() => { const id = setInterval(() => tick((n) => n + 1), 10_000); return () => clearInterval(id); }, []);
+  const label = L("Read the quotas every", "Lire les quotas toutes les");
+  return (
+    <>
+      {field(label, <Slider value={s.quota_refresh_min} def={def ?? 5} min={1} max={60} unit="min" label={tr(label)} resetLabel={tr(L("Default", "Par défaut"))} onChange={(v) => set("quota_refresh_min", v)} />, L("For the top bar and the dashboard, while the window is visible. Costs nothing on your plans.", "Pour la barre du haut et le tableau de bord, quand la fenêtre est visible. Ne consomme pas tes abonnements."))}
+      {field(L("Last reading", "Dernière lecture"), (
+        <span className="row gap">
+          {AGENT_IDS.map((id) => <span key={id} className="row gap small muted"><AgentMark agent={id} size={18} /> {info[id]?.limits_at ? timeAgo(info[id].limits_at, lang) : t("quotaNone")}</span>)}
+          <button className="btn small" disabled={now.busy} onClick={() => now.run(refreshAgents)}>{now.busy ? <Spinner /> : <RotateCcw size={13} />} {tr(L("Read now", "Lire maintenant"))}</button>
+        </span>
+      ))}
+      <ErrorLine error={now.error} />
+    </>
+  );
+}
+
+function DashboardSection({ s, set, tr, field, def, minutes }: { minutes?: number; s: Settings; set: Common["set"]; tr: (x: Txt) => string; field: Field; def?: TopBar }) {
+  const info = useAgents();
+  const linked = s.dashboard_linked;
+  const bar = linked ? s.top_bar : s.dashboard_bar;
+  const put = (p: Partial<TopBar>) => set({ dashboard_bar: { ...s.dashboard_bar, ...p } });
+  const link = L("Same as the top bar", "Lier à la barre du haut");
+  const show = L("Show the quotas", "Afficher les quotas");
+  return (
+    <>
+      <h2>{tr(L("Dashboard", "Tableau de bord"))}</h2>
+      <h3>{tr(L("AI quotas", "Quotas des IA"))}</h3>
+      {bar.quotas && bar.quota_agents.length > 0 && (
+        <div className="dash-preview" aria-label={tr(L("Preview", "Aperçu"))}>
+          <span className="muted small">{tr(L("Preview", "Aperçu"))}</span>
+          <div className="quotas">{AGENT_IDS.filter((id) => bar.quota_agents.includes(id)).map((id) => <QuotaItem key={id} id={id} info={info[id]} bar={bar} card />)}</div>
+        </div>
+      )}
+      {field(link, <input type="checkbox" className="switch" aria-label={tr(link)} checked={linked} onChange={(e) => set({ dashboard_linked: e.target.checked })} />, L("The AIs shown and their look then follow the Top bar section. The size stays.", "Les IA affichées et leur style suivent alors la section Barre du haut. La taille ne change pas."))}
+      <QuotaRefresh s={s} set={set} tr={tr} field={field} def={minutes} />
+      {!linked && (
+        <>
+          {field(show, <input type="checkbox" className="switch" aria-label={tr(show)} checked={bar.quotas} onChange={(e) => put({ quotas: e.target.checked })} />)}
+          {bar.quotas && <QuotaFields bar={bar} put={put} tr={tr} field={field} />}
+          {def && <div className="row"><button className="btn" onClick={() => set({ dashboard_bar: def })}><RotateCcw size={14} /> {tr(L("Back to defaults", "Rétablir les valeurs par défaut"))}</button></div>}
+        </>
+      )}
+    </>
+  );
+}
+
+/** The color of each state, the same wherever an agent is shown. */
+function AgentColorFields({ s, set, tr, field, def }: { s: Settings; set: Common["set"]; tr: (x: Txt) => string; field: Field; def?: AgentColors }) {
+  const t = useT();
+  const pick = (state: keyof AgentColors, c: string) => set("agent_colors", { ...s.agent_colors, [state]: c });
+  return (
+    <>
+      <h3>{tr(L("Agent colors", "Couleurs des agents"))}</h3>
+      <p className="muted small">{tr(L("The same everywhere: top bar, list of agents, sessions, chat and notifications.", "Les mêmes partout : barre du haut, liste des agents, sessions, chat et notifications."))}</p>
+      {BAR_STATES.map(([state, key]) => {
+        const color = s.agent_colors[state];
+        const own = !STATE_COLORS.includes(color);
+        return <Fragment key={state}>{field({ en: t(key), fr: t(key) }, (
+          <span className="row gap">
+            <StateBadge state={state} />
+            <span className="color-row" role="group" aria-label={`${t(key)} : ${tr(L("color", "couleur"))}`}>
+              {STATE_COLORS.map((c) => <button key={c} className={`swatch ${color === c ? "on" : ""}`} style={{ background: c }} aria-label={c} aria-pressed={color === c} onClick={() => pick(state, c)} />)}
+              <label className={`swatch custom ${own ? "on" : ""}`} style={own ? { background: color } : undefined} title={tr(L("Another color", "Autre couleur"))}>
+                <Pipette size={12} /><input type="color" value={color} aria-label={`${t(key)} : ${tr(L("another color", "autre couleur"))}`} onChange={(e) => pick(state, e.target.value)} />
+              </label>
+            </span>
+          </span>
+        ))}</Fragment>;
+      })}
+      {def && <div className="row"><button className="btn" onClick={() => set("agent_colors", def)}><RotateCcw size={14} /> {tr(L("Back to default colors", "Rétablir les couleurs par défaut"))}</button></div>}
+    </>
+  );
+}
+
+function TopBarSection({ s, set, tr, field, def, minutes }: { minutes?: number; s: Settings; set: Common["set"]; tr: (x: Txt) => string; field: (label: Txt, control: ReactNode, help?: Txt) => ReactNode; def?: TopBar }) {
+  const t = useT();
+  const bar = s.top_bar;
+  const put = (p: Partial<TopBar>) => set("top_bar", { ...bar, ...p });
+  const flip = (list: string[], x: string, on: boolean) => (on ? [...list, x] : list.filter((y) => y !== x));
+  const name = (x: string): Txt => ({ en: x, fr: x });
+  const sw = (label: string, checked: boolean, onChange: (on: boolean) => void) => <input type="checkbox" className="switch" aria-label={label} checked={checked} onChange={(e) => onChange(e.target.checked)} />;
+  const toggle = (k: "agents" | "overlap" | "quotas", label: Txt, help?: Txt) => field(label, sw(tr(label), bar[k], (on) => put({ [k]: on })), help);
+  // each choice shows what it gives in the bar
+  const looks = <K extends "display" | "shape" | "motion">(k: K, label: Txt, options: [TopBar[K], Txt][], sample: (b: TopBar) => ReactNode) => field(label, (
+    <div className="looks" role="group" aria-label={tr(label)}>
+      {options.map(([v, l]) => <button key={v} className={bar[k] === v ? "on" : ""} aria-pressed={bar[k] === v} onClick={() => put({ [k]: v })}><span className="look-sample" aria-hidden>{sample({ ...bar, [k]: v })}</span>{tr(l)}</button>)}
+    </div>
+  ));
+  const dots = (b: TopBar) => <AgentDots sessions={FEW} bar={{ ...b, states: ["working", "idle"] }} />;
+  return (
+    <>
+      <h2>{tr(L("Top bar", "Barre du haut"))}</h2>
+      <div className="bar-preview" aria-label={tr(L("Preview", "Aperçu"))}>
+        <span className="muted small">{tr(L("Preview", "Aperçu"))}</span>
+        {bar.quotas && <QuotaTicker bar={bar} />}
+        {bar.agents && <span className="tb-text"><AgentDots sessions={SAMPLE} bar={bar} /></span>}
+      </div>
+
+      <h3>{tr(L("Agents", "Agents"))}</h3>
+      {toggle("agents", L("Show the agents", "Afficher les agents"), L("One color per state, chosen in Appearance. Click them for the list.", "Une couleur par état, à choisir dans Apparence. Un clic ouvre la liste."))}
+      {bar.agents && (
+        <>
+          {looks("display", L("Display", "Affichage"), [["each", L("One per agent", "Un par agent")], ["both", L("With the number", "Avec le nombre")], ["count", L("Number only", "Nombre seul")], ["meter", L("Single bar", "Barre unique")]], dots)}
+          {bar.display !== "meter" && looks("shape", L("Shape", "Forme"), [["dot", L("Dot", "Rond")], ["square", L("Square", "Carré")], ["bar", L("Bar", "Barre")], ["diamond", L("Diamond", "Losange")], ["logo", L("Logo, state color", "Logo, couleur de l'état")], ["color", L("Logo, own colors", "Logo, ses couleurs")]], (b) => dots({ ...b, display: "each" }))}
+          {(bar.display === "each" || bar.display === "both") && toggle("overlap", L("Overlap", "Superposer"), L("Agents in the same state overlap a little.", "Les agents dans le même état se chevauchent un peu."))}
+          {looks("motion", L("Agents at work", "Agents qui travaillent"), [["halo", L("Halo", "Halo")], ["pulse", L("Pulse", "Pulsation")], ["wave", L("Wave", "Vague")], ["none", L("Still", "Fixe")]], dots)}
+          {BAR_STATES.map(([state, key]) => <Fragment key={state}>{field(name(t(key)), (
+            <span className="row gap"><StateBadge state={state} />{sw(t(key), bar.states.includes(state), (on) => put({ states: flip(bar.states, state, on) }))}</span>
+          ))}</Fragment>)}
+        </>
+      )}
+
+      <h3>{tr(L("AI quotas", "Quotas des IA"))}</h3>
+      {toggle("quotas", L("Show the quotas", "Afficher les quotas"))}
+      {bar.quotas && (
+        <>
+          <QuotaRefresh s={s} set={set} tr={tr} field={field} def={minutes} />
+          {field(L("One AI at a time", "Une IA à la fois"), sw(tr(L("One AI at a time", "Une IA à la fois")), bar.quota_rotate, (on) => put({ quota_rotate: on })), L("They take turns; hovering pauses. Off: all side by side; when room is short, the names go first, then the dates.", "Elles s'affichent à tour de rôle, en pause au survol. Désactivé : toutes côte à côte, et si la place manque les noms disparaissent, puis les dates."))}
+          {bar.quota_rotate && field(L("Change every", "Changer toutes les"), <Slider value={bar.quota_seconds} def={def?.quota_seconds ?? 10} min={2} max={60} unit="s" label={tr(L("Change every", "Changer toutes les"))} resetLabel={tr(L("Default", "Par défaut"))} onChange={(quota_seconds) => put({ quota_seconds })} />)}
+          <QuotaFields bar={bar} put={put} tr={tr} field={field} />
+        </>
+      )}
+      {def && <div className="row"><button className="btn" onClick={() => set("top_bar", def)}><RotateCcw size={14} /> {tr(L("Back to defaults", "Rétablir les valeurs par défaut"))}</button></div>}
     </>
   );
 }

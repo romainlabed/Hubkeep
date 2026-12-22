@@ -6,22 +6,20 @@ import type { Page } from "../components/Shell";
 import { Empty, ErrorLine, Modal, Spinner } from "../components/ui";
 import { api, type Item, type Run, type Settings } from "../lib/api";
 import { timeAgo } from "../lib/format";
+import { AgentMark, AGENTS, defaultsOf, runError, useAgents } from "../lib/agents";
 import { useAction, useLive } from "../lib/hooks";
 import { useLang, useT, type Key } from "../lib/i18n";
+import { Problem } from "./Chat";
 
-// what the assistant is doing, from the tool it is calling
-const STEPS: Record<string, Key> = {
-  get_item: "stepRead", list_projects: "stepProject", get_project_context: "stepProject", list_items: "stepDuplicates",
-  update_item: "stepWrite", add_item: "stepAdd", set_plan: "stepPlan", add_comment: "stepComment", review: "stepReview",
-};
+const STEPS: Record<string, Key> = { project: "stepProject", code: "stepCode", review: "stepReview", write: "stepWrite" };
 const RUN_STATE: Record<Run["state"], { icon: ReactElement; label: Key; tone: string }> = {
   queued: { icon: <Hourglass size={13} />, label: "runQueued", tone: "" },
   running: { icon: <Loader2 size={13} className="spin" />, label: "runRunning", tone: "state-working" },
-  done: { icon: <CheckCircle2 size={13} />, label: "runDone", tone: "state-idle" },
+  done: { icon: <CheckCircle2 size={13} />, label: "runDone", tone: "ok-badge" },
   failed: { icon: <AlertTriangle size={13} />, label: "runFailed", tone: "bad" },
   undone: { icon: <Undo2 size={13} />, label: "runUndone", tone: "" },
 };
-const RUN_KIND: Record<Run["kind"], Key> = { triage: "runTriage", revise: "runRevise", created: "runCreated" };
+const RUN_KIND: Record<Run["kind"], Key> = { triage: "runTriage", revise: "runRevise", plan: "runPlan", created: "runCreated" };
 
 export function AssistantPage({ settings, onChange, go }: { settings: Settings; onChange: (s: Settings) => void; go: (p: Page) => void }) {
   const t = useT();
@@ -48,8 +46,12 @@ export function AssistantPage({ settings, onChange, go }: { settings: Settings; 
       if (!(await api.undoRun(r.id, false)) && confirm(t("undoChanged"))) await api.undoRun(r.id, true);
     });
 
-  const runs = data?.runs ?? [];
+  const agent = settings.assistant_agent;
+  const info = useAgents()[agent];
+  const model = settings.assistant_model || defaultsOf(info).model;
+  const runs = data ?? [];
   const current = runs.find((r) => r.state === "running");
+  const [step, ...reading] = (current?.step ?? "").split(" ");
   const queue = runs.filter((r) => r.state === "queued").reverse(); // first come, first served
   const handled = runs.filter((r) => r.state !== "running" && r.state !== "queued");
   const active = new Set([...queue, ...(current ? [current] : [])].map((r) => r.item_id));
@@ -60,20 +62,21 @@ export function AssistantPage({ settings, onChange, go }: { settings: Settings; 
       <header className="page-head">
         <div>
           <h1>{t("assistant")}</h1>
-          {data?.key && <span className="muted small"><Bot size={13} /> {data.key.name} · <span className="mono">{data.key.model || settings.model}</span></span>}
+          <button className="link small assistant-ai" onClick={() => go({ name: "settings", tab: "assistant" })}><AgentMark agent={agent} size={16} /> {AGENTS[agent].name}{model && ` · ${info?.models.find((m) => m.value === model)?.name ?? model}`}</button>
         </div>
-        <button className="btn primary" disabled={busy || !waiting || !data?.key} onClick={() => run(() => api.triageInbox(null))}>
+        <button className="btn primary" disabled={busy || !waiting} onClick={() => run(() => api.triageInbox(null))}>
           {busy ? <Spinner /> : <Wand2 size={15} />} {t("triageWaiting", { n: waiting })}
         </button>
       </header>
-      {data && !data.key && <p className="notice">{t("noKey")} <button className="link" onClick={() => go({ name: "settings", tab: "assistant" })}>{t("settings")}</button></p>}
+      {info?.error && <div className="notice danger"><Problem agent={agent} error={info.error} /></div>}
       <ErrorLine error={error ?? actionError} />
 
       <section className="panel" aria-live="polite">
         <h2><Bot size={16} /> {t("runNow")}</h2>
         {current ? (
           <div className="run-current">
-            <span className="badge state-working"><Loader2 size={13} className="spin" /> {t(current.step && STEPS[current.step] ? STEPS[current.step] : "stepThink")}</span>
+            <span className="badge state-working"><Loader2 size={13} className="spin" /> {t(STEPS[step] ?? "stepThink")}</span>
+            {reading.length > 0 && <code className="run-reading">{reading.join(" ")}</code>}
             <button className="link run-title" onClick={() => openItem(current)}>#{current.item_id} {current.title}</button>
             <span className="muted small">{t(RUN_KIND[current.kind])}{current.project_name && ` · ${current.project_name}`} · <Elapsed since={current.started_at} /></span>
           </div>
@@ -110,7 +113,7 @@ export function AssistantPage({ settings, onChange, go }: { settings: Settings; 
         <h2><FilePlus2 size={16} /> {t("runHandled")}</h2>
         {!handled.length ? <Empty icon={<Wand2 size={28} />}>{t("runNone")}</Empty> : (
           <div className="run-list">
-            {handled.map((r) => <RunRow key={r.id} r={r} busy={busy} onOpen={() => openItem(r)} onRevise={() => setRevising(r)} onUndo={() => undo(r)} onRetry={() => run(() => api.reviseItem(r.item_id, null))} />)}
+            {handled.map((r) => <RunRow key={r.id} r={r} busy={busy} onOpen={() => openItem(r)} onRevise={() => setRevising(r)} onUndo={() => undo(r)} onRetry={() => run(() => (r.kind === "plan" ? api.planItem(r.item_id) : api.reviseItem(r.item_id, null)))} />)}
           </div>
         )}
       </section>
@@ -148,10 +151,10 @@ function RunRow({ r, busy, onOpen, onRevise, onUndo, onRetry }: { r: Run; busy: 
         </span>
         {r.prompt && <p className="run-prompt">« {r.prompt} »</p>}
         {r.result && <p className="run-result">{r.kind === "revise" && <strong>{t("runVerdict")} </strong>}{r.result}</p>}
-        <ErrorLine error={r.state !== "failed" ? null : r.error === "interrupted" ? t("runInterrupted") : r.error} />
+        <ErrorLine error={r.state === "failed" ? runError(r.error, t) : null} />
       </div>
       <div className="row gap run-actions">
-        {r.state === "failed" && r.item_status === "inbox" && <button className="btn small" disabled={busy} onClick={onRetry}><RotateCcw size={14} /> {t("retry")}</button>}
+        {r.state === "failed" && (r.kind === "plan" || r.item_status === "inbox") && <button className="btn small" disabled={busy} onClick={onRetry}><RotateCcw size={14} /> {t("retry")}</button>}
         {!!r.can_undo && r.state !== "undone" && <button className="btn small ghost" disabled={busy} onClick={onUndo}><Undo2 size={14} /> {t("undo")}</button>}
         <button className="btn small" disabled={busy} onClick={onRevise}><Wand2 size={14} /> {t("revise")}</button>
       </div>

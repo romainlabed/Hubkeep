@@ -1,11 +1,11 @@
 import { useState, type ReactNode } from "react";
 
-/** Bottom to top, one continuous gradient through the color of each part, placed by its share. Between two colors it
+/** Bottom to top (or toward `to`), one continuous gradient through the color of each part, placed by its share. Between two colors it
  *  leans on the accent: opposite ones (blue, orange) would meet in gray. Parts under 2 % are left to the tooltip. */
-export function blend(parts: { color: string; value: number }[]): string {
+export function blend(parts: { color: string; value: number }[], to: "top" | "right" = "top"): string {
   const total = parts.reduce((a, p) => a + p.value, 0);
   const used = parts.filter((p) => p.value > total * 0.02);
-  if (used.length === 1) return `linear-gradient(to top in oklab, ${used[0].color}, color-mix(in oklab, ${used[0].color} 62%, white))`;
+  if (used.length === 1) return `linear-gradient(to ${to} in oklab, ${used[0].color}, color-mix(in oklab, ${used[0].color} 62%, white))`;
   let start = 0;
   const stops = used.flatMap((p, i) => {
     const share = (p.value / total) * 100;
@@ -14,7 +14,7 @@ export function blend(parts: { color: string; value: number }[]): string {
     start += share;
     return [...between, `${p.color} ${at}%`];
   });
-  return `linear-gradient(to top in oklab, ${stops.join(", ")})`;
+  return `linear-gradient(to ${to} in oklab, ${stops.join(", ")})`;
 }
 
 /** Shares of a whole as a ring, the total in its middle; the legend carries names and numbers. */
@@ -68,16 +68,16 @@ export function StackBar({ parts, label, format = String }: { parts: { name: str
   );
 }
 
-/** Ranked list with a bar per row, one series. */
-export function RankBars({ rows, format = String }: { rows: { key: string | number; name: ReactNode; value: number; fill?: string; onClick?: () => void }[]; format?: (n: number) => string }) {
+/** Ranked list with a bar per row, one series. `big`: thick bars that fill the height. */
+export function RankBars({ rows, format = String, big }: { big?: boolean; rows: { key: string | number; name: ReactNode; value: number; note?: string; fill?: string; onClick?: () => void }[]; format?: (n: number) => string }) {
   const max = Math.max(...rows.map((r) => r.value)) || 1;
   return (
-    <ul className="rank-bars">
+    <ul className={`rank-bars ${big ? "big" : ""}`}>
       {rows.map((r) => (
         <li key={r.key}>
           <button className="rb-row" onClick={r.onClick} disabled={!r.onClick}>
             <span className="rb-name">{r.name}</span>
-            <b>{format(r.value)}</b>
+            <b>{r.note && <small>{r.note}</small>}{format(r.value)}</b>
             <span className="rb-track"><span style={{ width: `${(r.value / max) * 100}%`, background: r.fill }} /></span>
           </button>
         </li>

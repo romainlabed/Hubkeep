@@ -63,17 +63,17 @@ fn set_task(conn: &rusqlite::Connection, sid: &str, task: &str, estimate: Option
     )
 }
 
-/// (name, description, JSON schema, available to the assistant)
-pub fn definitions() -> Vec<(&'static str, &'static str, Value, bool)> {
+/// (name, description, JSON schema)
+pub fn definitions() -> Vec<(&'static str, &'static str, Value)> {
     vec![
         ("list_projects", "List all projects registered in Hubkeep with their status, open item count and active agent count.",
-            json!({"type": "object", "properties": {}}), true),
+            json!({"type": "object", "properties": {}})),
         ("get_project_context", "Get a project's details, open backlog items (ideas, bugs, improvements, tasks, inbox notes) and its recent agent sessions with summaries.",
-            json!({"type": "object", "properties": {"project": project_ref()}, "required": ["project"]}), true),
+            json!({"type": "object", "properties": {"project": project_ref()}, "required": ["project"]})),
         ("report_task", "Tell Hubkeep what this agent session is currently working on. Call it when you start a task and whenever the task changes, with your estimate of the time it will take: the developer sees the progress. The session_id was given to you at session start.",
             json!({"type": "object", "properties": {"session_id": {"type": "string"}, "task": {"type": "string", "description": "One short sentence. Send the same text again to revise the estimate of the task under way"},
                 "minutes_min": {"type": "integer", "minimum": 1, "description": "Low estimate, in minutes of your own working time (not a human's; builds and tests included, waiting for the developer excluded)"},
-                "minutes_max": {"type": "integer", "minimum": 1, "description": "High estimate, same unit; send both or neither"}}, "required": ["session_id", "task"]}), false),
+                "minutes_max": {"type": "integer", "minimum": 1, "description": "High estimate, same unit; send both or neither"}}, "required": ["session_id", "task"]})),
         ("add_item", "Create a backlog item (an issue) for a project: an idea, bug, improvement, task or note. The body is GitHub-flavored markdown and is rendered in the app: use headings, task lists (- [ ] step), tables, code blocks and links to make it clear.",
             json!({"type": "object", "properties": {
                 "project": project_ref(),
@@ -84,7 +84,7 @@ pub fn definitions() -> Vec<(&'static str, &'static str, Value, bool)> {
                 "status": {"type": "string", "enum": STATUSES},
                 "labels": labels_schema(),
                 "due_date": due_schema()
-            }, "required": ["project", "kind", "title"]}), true),
+            }, "required": ["project", "kind", "title"]})),
         ("update_item", "Update a backlog item: status (when you finish a ticket, set it to 'review' so the developer validates it; only they move it to 'done'), priority, kind, title, body (markdown), labels (replaces the whole list), due date, or move it to another project.",
             json!({"type": "object", "properties": {
                 "id": {"type": "integer"},
@@ -96,7 +96,7 @@ pub fn definitions() -> Vec<(&'static str, &'static str, Value, bool)> {
                 "labels": labels_schema(),
                 "due_date": due_schema(),
                 "project": project_ref()
-            }, "required": ["id"]}), true),
+            }, "required": ["id"]})),
         ("list_items", "Search backlog items across projects, with filters. Returns id, project, kind, title, status, priority, labels, due date.",
             json!({"type": "object", "properties": {
                 "project": project_ref(),
@@ -104,9 +104,9 @@ pub fn definitions() -> Vec<(&'static str, &'static str, Value, bool)> {
                 "label": {"type": "string"},
                 "query": {"type": "string", "description": "Text searched in title and body"},
                 "limit": {"type": "integer", "description": "Default 50, max 200"}
-            }}), true),
+            }})),
         ("list_labels", "List the labels already used, with how many items carry each, optionally for one project.",
-            json!({"type": "object", "properties": {"project": project_ref()}}), true),
+            json!({"type": "object", "properties": {"project": project_ref()}})),
         ("list_events", "Read the Hubkeep event log (sessions started/ended, tasks, waiting, items added/updated, captures, summaries, conflicts…), newest first, with filters.",
             json!({"type": "object", "properties": {
                 "project": project_ref(),
@@ -116,42 +116,42 @@ pub fn definitions() -> Vec<(&'static str, &'static str, Value, bool)> {
                 "until": {"type": "string", "description": "ISO date or datetime, exclusive"},
                 "query": {"type": "string", "description": "Text searched in the event detail"},
                 "limit": {"type": "integer", "description": "Default 100, max 2000"}
-            }}), true),
+            }})),
         ("get_item", "Read one backlog item with its plan and attached screenshots.",
-            json!({"type": "object", "properties": {"id": {"type": "integer"}}, "required": ["id"]}), true),
+            json!({"type": "object", "properties": {"id": {"type": "integer"}}, "required": ["id"]})),
         ("set_plan", "Attach or replace the mini-plan of a backlog item: ordered, concrete steps in markdown.",
-            json!({"type": "object", "properties": {"item_id": {"type": "integer"}, "plan": {"type": "string"}}, "required": ["item_id", "plan"]}), true),
+            json!({"type": "object", "properties": {"item_id": {"type": "integer"}, "plan": {"type": "string"}}, "required": ["item_id", "plan"]})),
         ("get_inbox", "List raw inbox notes (quick captures, screenshots) not yet triaged, optionally for one project. Triage them with update_item (set kind, title, status 'todo') and set_plan.",
-            json!({"type": "object", "properties": {"project": project_ref()}}), true),
+            json!({"type": "object", "properties": {"project": project_ref()}})),
         ("list_sessions", "List agent sessions: who works where (project, branch, folder), on what task, in which state, and which tickets each one has claimed. Check it before starting work to avoid colliding with another agent.",
             json!({"type": "object", "properties": {
                 "project": project_ref(),
                 "state": {"type": "string", "enum": SESSION_STATES, "description": "Default 'active' (every state but ended)"},
                 "limit": {"type": "integer", "description": "Default 30, max 200"}
-            }}), true),
+            }})),
         ("claim_item", "Claim a backlog item for your session so other agents see it is taken (status moves to 'doing' if it was inbox/todo), or release it. Fails if another live session holds it, unless force is true.",
             json!({"type": "object", "properties": {
                 "item_id": {"type": "integer"},
                 "session_id": {"type": "string"},
                 "release": {"type": "boolean", "description": "Give the item back instead of claiming it"},
                 "force": {"type": "boolean", "description": "Take it even if another live session holds it"}
-            }, "required": ["item_id", "session_id"]}), false),
+            }, "required": ["item_id", "session_id"]})),
         ("notify_user", "Send the user a short message: it appears in Hubkeep's notification panel, without a Windows notification (Hubkeep already sends one when you finish or ask something). Use it for a result worth keeping; not for routine progress.",
             json!({"type": "object", "properties": {
                 "message": {"type": "string", "description": "One or two short sentences"},
                 "session_id": {"type": "string"},
                 "project": project_ref()
-            }, "required": ["message"]}), false),
+            }, "required": ["message"]})),
         ("add_comment", "Add a comment to a backlog item (markdown): progress, findings, questions. Comments form the item's discussion thread, shown under the item in the app.",
             json!({"type": "object", "properties": {
                 "item_id": {"type": "integer"},
                 "body": {"type": "string"},
                 "author": {"type": "string", "description": "Who writes; default 'agent'"}
-            }, "required": ["item_id", "body"]}), true),
+            }, "required": ["item_id", "body"]})),
         ("delete_item", "Permanently delete a backlog item, its comments and attachments. Prefer update_item with status 'done' or 'wontfix' unless the item is a duplicate or a mistake.",
-            json!({"type": "object", "properties": {"id": {"type": "integer"}}, "required": ["id"]}), true),
+            json!({"type": "object", "properties": {"id": {"type": "integer"}}, "required": ["id"]})),
         ("get_project_health", "Read a project's health as computed by Hubkeep: git branch, uncommitted changes, ahead/behind, last commit, open pull requests, README excerpt.",
-            json!({"type": "object", "properties": {"project": project_ref()}, "required": ["project"]}), true),
+            json!({"type": "object", "properties": {"project": project_ref()}, "required": ["project"]})),
         ("update_project", "Update a project's name, description, status (active, paused, archived), repository URL or lidspace URL.",
             json!({"type": "object", "properties": {
                 "project": project_ref(),
@@ -160,19 +160,19 @@ pub fn definitions() -> Vec<(&'static str, &'static str, Value, bool)> {
                 "status": {"type": "string", "enum": PROJECT_STATUSES},
                 "repo_url": {"type": "string"},
                 "lidspace_url": {"type": "string"}
-            }, "required": ["project"]}), true),
+            }, "required": ["project"]})),
         ("set_project_logo", "Set how a project looks in Hubkeep. If the repository has a logo (favicon, app icon in src-tauri/icons, public/, assets/…), send its path. \
 Otherwise send only a color: the project's main brand/theme color (from its CSS, icon or design system), used behind the project's initial letter. Do not draw a logo. Empty string = remove.",
             json!({"type": "object", "properties": {
                 "project": project_ref(),
                 "path": {"type": "string", "description": "Image file in the repository (WSL or Windows path): png, jpg, webp, svg or ico, 2 MB max"},
                 "color": {"type": "string", "description": "Hex color #rrggbb"}
-            }, "required": ["project"]}), true),
+            }, "required": ["project"]})),
         ("list_recaps", "Read the latest daily/weekly recaps Hubkeep wrote about all projects (markdown), newest first.",
             json!({"type": "object", "properties": {
                 "period": {"type": "string", "description": "e.g. daily or weekly"},
                 "limit": {"type": "integer", "description": "Default 3, max 30"}
-            }}), true),
+            }})),
         ("register_project", "Register a new project in Hubkeep (done automatically when a project is created).",
             json!({"type": "object", "properties": {
                 "name": {"type": "string"},
@@ -180,7 +180,7 @@ Otherwise send only a color: the project's main brand/theme color (from its CSS,
                 "repo_url": {"type": "string"},
                 "lidspace_url": {"type": "string"},
                 "description": {"type": "string"}
-            }, "required": ["name", "path"]}), true),
+            }, "required": ["name", "path"]})),
     ]
 }
 

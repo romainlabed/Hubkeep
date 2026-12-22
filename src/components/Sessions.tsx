@@ -4,12 +4,20 @@ import { api, type Session } from "../lib/api";
 import { dateTime, duration, timeAgo } from "../lib/format";
 import { useAction } from "../lib/hooks";
 import { useLang, useT, type Key } from "../lib/i18n";
+import { nav } from "../lib/nav";
+import { AgentMark } from "../lib/agents";
 import { toast } from "./controls";
 import { SessionDetails } from "./SessionDetails";
 import { ErrorLine, Markdown, Spinner, StateBadge } from "./ui";
 
-/** Show the terminal the agent runs in; a closed session is resumed in a new tab. */
+/** Show the agent where it runs: its conversation in the app, or its terminal. A closed session is resumed. */
 export async function openTerminal(s: Session, t: (k: Key) => string) {
+  if (s.conversation_id) return nav.go({ name: "chat", chatId: s.conversation_id });
+  if (s.state === "ended" && nav.inApp) {
+    const id = await api.adoptSession(s.id).catch((e) => (String(e) === "session_live" ? null : void toast(String(e), true)));
+    if (id) return nav.go({ name: "chat", chatId: id });
+    if (id === undefined) return;
+  }
   const r = await api.resumeSession(s.id).catch((e) => void toast(String(e), true));
   if (r === "not_found") toast(t("tabNotFound"), true);
   if (r === "opened" && s.state !== "ended") toast(t("newTabOpened"));
@@ -61,7 +69,7 @@ export function SessionCard({ s, onProject, full }: { s: Session; onProject?: ()
         ) : (
           <span className="strong">{dateTime(s.started_at, lang)}</span>
         )}
-        <StateBadge state={s.state} />
+        <span className="row gap"><AgentMark agent={s.agent} /> <StateBadge state={s.state} /></span>
       </header>
       {s.branch && <div className="muted small row gap"><GitBranch size={12} /> {s.branch}</div>}
       <p className="task">{s.task || (s.last_prompt?.trimStart().startsWith("<") ? null : s.last_prompt) || "—"}</p>
@@ -87,7 +95,7 @@ export function SessionCard({ s, onProject, full }: { s: Session; onProject?: ()
             </>
           )}
           <button className="btn small" disabled={busy} onClick={open}>
-            {live ? <><ExternalLink size={14} /> {t("openTab")}</> : <><Play size={14} /> {t("resume")}</>}
+            {live ? <><ExternalLink size={14} /> {t(s.conversation_id ? "openChat" : "openTab")}</> : <><Play size={14} /> {t("resume")}</>}
           </button>
         </div>
       </footer>
