@@ -1,10 +1,11 @@
 //! Background loop: close abandoned sessions, refresh project health, produce recaps.
-use crate::{assistant, db, health, Shared};
+use crate::{assistant, db, health, runs, Shared};
 use chrono::{Datelike, Local, Timelike};
 
 pub async fn run(state: Shared) {
     tokio::time::sleep(std::time::Duration::from_secs(15)).await;
     let mut last_health: Option<std::time::Instant> = None;
+    let mut last_inbox: Option<std::time::Instant> = None;
     loop {
         let s = state.settings();
 
@@ -21,6 +22,11 @@ pub async fn run(state: Shared) {
             last_health = Some(std::time::Instant::now());
             let st = state.clone();
             let _ = tokio::task::spawn_blocking(move || health::refresh_all(&st)).await;
+        }
+
+        if s.triage_interval_min > 0 && last_inbox.map_or(true, |t| t.elapsed().as_secs() >= s.triage_interval_min as u64 * 60) {
+            last_inbox = Some(std::time::Instant::now());
+            runs::auto_inbox(&state);
         }
 
         if s.recap != "off" && Local::now().hour() >= s.recap_hour {

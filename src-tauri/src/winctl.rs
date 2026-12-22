@@ -27,18 +27,19 @@ extern "system" {
     fn GetAsyncKeyState(vk: i32) -> i16;
 }
 
-/// Open the Windows snipping overlay and wait for the shot. Returns PNG bytes, or None if cancelled.
+/// Open the Windows snipping overlay and wait for the shot. Returns PNG bytes, or None if cancelled
+/// (Escape, 60 s without a shot, or `superseded` by a newer shortcut press).
 /// The overlay opens straight from here (PowerShell takes 1-5 s to start); PowerShell only saves the image.
-pub fn screenshot(tmp_dir: &std::path::Path) -> anyhow::Result<Option<Vec<u8>>> {
+pub fn screenshot(tmp_dir: &std::path::Path, superseded: impl Fn() -> bool) -> anyhow::Result<Option<Vec<u8>>> {
     use std::time::{Duration, Instant};
     // SAFETY: both are plain user32 reads with no pointers involved
     let mut seq = unsafe { GetClipboardSequenceNumber() };
     unsafe { GetAsyncKeyState(0x1B) }; // clears the "pressed since last call" bit
     Command::new("explorer.exe").arg("ms-screenclip:").spawn()?;
     // Windows keeps the snipping process resident, so a cancel is detected from the Escape key itself.
-    // shortcut: if a cancel is missed we wait 20 s (pressing the shortcut again opens the window at once); upgrade to a window-based check if that bites.
+    // shortcut: a cancel made with the mouse is only noticed by the timeout; upgrade to a window-based check if that bites.
     let start = Instant::now();
-    while start.elapsed() < Duration::from_secs(20) {
+    while start.elapsed() < Duration::from_secs(60) && !superseded() {
         std::thread::sleep(Duration::from_millis(150));
         if unsafe { GetClipboardSequenceNumber() } != seq {
             std::thread::sleep(Duration::from_millis(200)); // the snipping tool writes several formats

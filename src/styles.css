@@ -831,3 +831,18 @@ kbd { display: inline-grid; place-items: center; min-width: 24px; height: 22px; 
 .select-btn.status-pick:hover { border-color: var(--border-strong); background: var(--surface); }
 .status-pick .status-ico { margin: 0; }
 @media (max-width: 900px) { .group-row { grid-template-columns: auto 8px minmax(0, 1fr) 44px; } .group-row .group-extra, .group-row .kind { display: none; } }
+
+/* assistant page: current run, queue, tickets handled */
+.badge.bad { background: var(--bad-soft); color: var(--bad); }
+.run-current { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.run-title { font-weight: 600; text-align: left; overflow-wrap: anywhere; }
+.run-queued { display: flex; align-items: center; gap: 8px; padding: 6px 0; }
+.run-settings { gap: 0; }
+.run-list > .run-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 14px 0; border-top: 1px solid var(--border); }
+.run-list > .run-row:first-child { border-top: 0; }
+.run-main { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.run-main .kind { display: inline-flex; align-items: center; gap: 4px; vertical-align: bottom; }
+.run-prompt { color: var(--text-2); font-style: italic; }
+.run-result { white-space: pre-wrap; max-width: 90ch; }
+.run-actions { flex-shrink: 0; }
+@media (max-width: 1100px) { .run-list > .run-row { flex-direction: column; } }

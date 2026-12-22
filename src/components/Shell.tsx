@@ -8,7 +8,7 @@ import { timeAgo } from "../lib/format";
 import { Popover } from "./controls";
 import { useLang, useT } from "../lib/i18n";
 
-export type Page = { name: "dashboard" | "projects" | "project" | "inbox" | "recaps" | "settings"; projectId?: number; tab?: string };
+export type Page = { name: "dashboard" | "projects" | "project" | "inbox" | "assistant" | "recaps" | "settings"; projectId?: number; tab?: string };
 
 export function TitleBar({ dash, theme, onTheme, go }: { dash: Dashboard | null; theme: "light" | "dark"; onTheme: () => void; go: (p: Page) => void }) {
   const t = useT();
@@ -61,6 +61,7 @@ export function Sidebar({ page, go, inboxCount, onCapture }: { page: Page; go: (
     ["dashboard", <LayoutDashboard size={18} />, t("dashboard")],
     ["projects", <FolderKanban size={18} />, t("projects")],
     ["inbox", <Inbox size={18} />, t("inbox"), inboxCount],
+    ["assistant", <Bot size={18} />, t("assistant")],
     ["recaps", <NotebookText size={18} />, t("recaps")],
     ["settings", <Settings size={18} />, t("settings")],
   ];

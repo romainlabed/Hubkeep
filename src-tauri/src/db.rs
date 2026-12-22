@@ -83,6 +83,23 @@ CREATE TABLE IF NOT EXISTS recaps (
   content TEXT NOT NULL,
   at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS assistant_runs (
+  id INTEGER PRIMARY KEY,
+  item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+  parent_item INTEGER,
+  kind TEXT NOT NULL,
+  prompt TEXT,
+  state TEXT NOT NULL,
+  step TEXT,
+  result TEXT,
+  error TEXT,
+  before TEXT,
+  after TEXT,
+  created_at TEXT NOT NULL,
+  started_at TEXT,
+  ended_at TEXT
+);
+CREATE INDEX IF NOT EXISTS assistant_runs_item ON assistant_runs(item_id);
 CREATE TABLE IF NOT EXISTS usage (
   day TEXT PRIMARY KEY,
   input_tokens INTEGER NOT NULL DEFAULT 0,
@@ -97,7 +114,7 @@ pub fn open(path: &std::path::Path) -> anyhow::Result<Connection> {
     Ok(conn)
 }
 
-fn migrate(conn: &Connection) -> anyhow::Result<()> {
+pub fn migrate(conn: &Connection) -> anyhow::Result<()> {
     conn.execute_batch(SCHEMA)?;
     // columns added after the first release: ALTER fails when they already exist, which is fine
     for sql in ["ALTER TABLE items ADD COLUMN labels TEXT NOT NULL DEFAULT '[]'", "ALTER TABLE items ADD COLUMN due_date TEXT", "ALTER TABLE items ADD COLUMN claimed_by TEXT",

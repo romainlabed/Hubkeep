@@ -1,12 +1,13 @@
 import { Inbox as InboxIcon, Sparkles } from "lucide-react";
 import { Board } from "../components/Backlog";
+import type { Page } from "../components/Shell";
 import { Empty, ErrorLine, Markdown, Spinner } from "../components/ui";
 import { api } from "../lib/api";
 import { dateTime } from "../lib/format";
 import { useAction, useLive } from "../lib/hooks";
 import { useLang, useT } from "../lib/i18n";
 
-export function InboxPage() {
+export function InboxPage({ go }: { go: (p: Page) => void }) {
   const t = useT();
   const triage = useAction();
   const { data } = useLive(() => api.listItems(null, "inbox"));
@@ -14,12 +15,12 @@ export function InboxPage() {
     <div className="page">
       <header className="page-head">
         <h1>{t("inbox")}</h1>
-        <button className="btn primary" disabled={triage.busy || !data?.length} onClick={() => triage.run(() => api.triageInbox(null))}>
+        <button className="btn primary" disabled={triage.busy || !data?.length} onClick={() => triage.run(async () => { await api.triageInbox(null); go({ name: "assistant" }); })}>
           {triage.busy ? <Spinner /> : <Sparkles size={15} />} {t("triage")}
         </button>
       </header>
       <ErrorLine error={triage.error} />
-      {triage.busy || data?.length ? <Board projectId={null} columns={["inbox"]} /> : <Empty icon={<InboxIcon size={28} />}>{t("inboxEmpty")}</Empty>}
+      {data?.length ? <Board projectId={null} columns={["inbox"]} /> : <Empty icon={<InboxIcon size={28} />}>{t("inboxEmpty")}</Empty>}
     </div>
   );
 }

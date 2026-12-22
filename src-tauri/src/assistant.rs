@@ -284,8 +284,8 @@ pub async fn one_shot(state: &AppState, project: Option<(i64, String)>, instruct
     run_loop(state, &system, &mut messages, |_| {}).await
 }
 
-/// Turn one raw quick capture into a ticket an agent can pick up through MCP.
-pub async fn triage_capture(state: &AppState, item_id: i64) -> anyhow::Result<String> {
+/// Turn one raw inbox note into a ticket an agent can pick up through MCP.
+pub async fn triage_capture(state: &AppState, item_id: i64, on_message: impl FnMut(&Value)) -> anyhow::Result<String> {
     let instruction = format!(
         "Triage the quick capture item #{item_id}. Read it with get_item (look at the screenshots too) and call list_projects. Then update it with update_item:\n\
 - project: keep it if the item already has one. Otherwise pick the project the note or the screenshots clearly refer to (name, app, window, file paths, UI). \
@@ -294,14 +294,29 @@ If you are not confident, leave it without a project and keep status \"inbox\".\
 - body: a clear, self-contained prompt that an AI coding agent can act on (context, what to do, expected result, what the screenshots show). \
 The note was probably dictated: fix transcription errors from context. End the body with a section titled \"Original note\" (in the reply language) quoting the raw note verbatim as a blockquote.\n\
 - status \"todo\" when a project is set.\n\
+For an actionable ticket, add a mini-plan with set_plan. If list_items shows an open ticket of the same project that already covers it, \
+set this one to \"wontfix\" with a body saying which item it duplicates.\n\
 If the capture holds several unrelated requests, keep the first in this item and create the others with add_item (same project), each with its own prompt.\n\
 Finally call add_comment on item #{item_id} with author \"assistant\" saying in one sentence that it was triaged automatically. Reply in one line."
     );
-    let r = one_shot(state, None, instruction).await;
-    let conn = state.db.lock().unwrap();
-    let pid: Option<i64> = conn.query_row("SELECT project_id FROM items WHERE id = ?1", [item_id], |r| r.get(0)).ok().flatten();
-    db::log_event(&conn, None, pid, "triaged", &format!("#{item_id}"))?;
-    r
+    let mut messages = vec![json!({"role": "user", "content": instruction})];
+    run_loop(state, &system_prompt(state, None), &mut messages, on_message).await
+}
+
+/// Apply the developer's correction to a ticket, then have the assistant check its own work. Returns its verdict.
+pub async fn revise_item(state: &AppState, item_id: i64, prompt: &str, mut on_message: impl FnMut(&Value), on_review: impl FnOnce()) -> anyhow::Result<String> {
+    let system = system_prompt(state, None);
+    let mut messages = vec![json!({"role": "user", "content": format!(
+        "The developer wants item #{item_id} corrected. Read it with get_item (screenshots too), then apply the request with update_item, and set_plan if the plan is affected. \
+Change only what the request calls for, and keep the \"Original note\" section untouched. Do not modify other items.\n\nRequest:\n{prompt}"
+    )})];
+    run_loop(state, &system, &mut messages, &mut on_message).await?;
+    on_review();
+    messages.push(json!({"role": "user", "content": format!(
+        "Now check your own work: read item #{item_id} again with get_item and compare it with the request and the original note. \
+Fix anything missing, wrong or invented with update_item or set_plan. Then reply with your honest assessment in one to three sentences: everything you changed on the ticket since the request, and what still looks uncertain."
+    )}));
+    run_loop(state, &system, &mut messages, &mut on_message).await
 }
 
 /// Condense a Claude Code transcript (JSONL) into user/assistant text lines.

@@ -1,5 +1,5 @@
 //! Minimal MCP server over streamable HTTP (JSON responses, no SSE): initialize, ping, tools/list, tools/call.
-use crate::{tools, AppState};
+use crate::{runs, tools, Shared};
 use base64::Engine;
 use serde_json::{json, Value};
 
@@ -25,7 +25,7 @@ fn to_mcp_content(blocks: Vec<tools::Block>) -> Vec<Value> {
 }
 
 /// Handle one JSON-RPC message. `None` means it was a notification (no response body).
-pub fn handle(state: &AppState, msg: &Value) -> Option<Value> {
+pub fn handle(state: &Shared, msg: &Value) -> Option<Value> {
     let id = msg.get("id")?.clone();
     let method = msg["method"].as_str().unwrap_or("");
     let params = &msg["params"];
@@ -47,7 +47,10 @@ pub fn handle(state: &AppState, msg: &Value) -> Option<Value> {
             let name = params["name"].as_str().unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or(json!({}));
             Ok(match if disabled.iter().any(|x| x == name) { Err(anyhow::anyhow!("tool {name} is disabled in Hubkeep settings")) } else { tools::call(state, name, &args) } {
-                Ok(blocks) => json!({"content": to_mcp_content(blocks), "isError": false}),
+                Ok(blocks) => {
+                    runs::after_tool(state, name, &args, &blocks);
+                    json!({"content": to_mcp_content(blocks), "isError": false})
+                }
                 Err(e) => json!({"content": [{"type": "text", "text": e.to_string()}], "isError": true}),
             })
         }

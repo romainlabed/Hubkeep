@@ -6,6 +6,7 @@ import { UpdateBanner } from "./components/UpdateBanner";
 import { api, type Settings, type Upload } from "./lib/api";
 import { useLive } from "./lib/hooks";
 import { LangContext } from "./lib/i18n";
+import { AssistantPage } from "./pages/Assistant";
 import { Dashboard } from "./pages/Dashboard";
 import { InboxPage, RecapsPage } from "./pages/Misc";
 import { AssistantDock } from "./components/Chat";
@@ -72,7 +73,8 @@ export default function App() {
             {page.name === "dashboard" && <Dashboard go={setPage} />}
             {page.name === "projects" && <Projects go={setPage} dormantDays={settings.dormant_days} />}
             {page.name === "project" && page.projectId && <ProjectDetail id={page.projectId} tab={page.tab} go={setPage} dormantDays={settings.dormant_days} />}
-            {page.name === "inbox" && <InboxPage />}
+            {page.name === "inbox" && <InboxPage go={setPage} />}
+            {page.name === "assistant" && <AssistantPage settings={settings} onChange={setSettings} go={setPage} />}
             {page.name === "recaps" && <RecapsPage />}
             {page.name === "settings" && <SettingsPage settings={settings} onChange={setSettings} tab={page.tab} />}
           </main>
