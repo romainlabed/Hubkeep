@@ -92,7 +92,12 @@ export type Session = {
   task: string | null;
   last_prompt: string | null;
   message: string | null; // what the agent asks, or its last message
+  claimed?: string; // JSON list of its tickets, {id, title}
   background: string | null; // JSON list of what still runs
+  est_min: number | null; // the agent's estimate for its task, in minutes
+  est_max: number | null;
+  worked_s: number; // time worked on the task before the current state
+  state_since: number | null; // unix seconds
   summary: string | null;
   started_at: string;
   last_event_at: string;
@@ -191,12 +196,10 @@ export type Dashboard = {
   sessions: Session[];
   recent: Session[];
   events: HubEvent[];
-  stats: { projects: number; open_items: number; inbox: number; done_week: number };
+  stats: { inbox: number };
   recap: Recap | null;
   server_error: string | null;
-  daily: { day: string; sessions: number; done: number }[];
   backlog: { inbox: number; todo: number; doing: number; review: number; done: number };
-  top: { id: number; name: string; color: string | null; logo_path: string | null; sessions: number }[];
 };
 
 export type Integration = {

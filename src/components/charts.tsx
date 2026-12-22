@@ -17,24 +17,34 @@ export function blend(parts: { color: string; value: number }[]): string {
   return `linear-gradient(to top in oklab, ${stops.join(", ")})`;
 }
 
-/** Vertical bars, one series, hover tooltip per bar; x labels on first, middle and last bars. */
-export function BarChart({ data, height = 150, label }: { data: { x: string; value: number; tip: ReactNode }[]; height?: number; label: string }) {
-  const max = Math.max(1, ...data.map((d) => d.value));
-  const mid = Math.floor(data.length / 2);
+/** Shares of a whole as a ring, the total in its middle; the legend carries names and numbers. */
+export function Donut({ parts, label, format }: { parts: { key: string; name: ReactNode; value: number; color: string; onClick?: () => void }[]; label: string; format: (n: number) => string }) {
+  const [on, setOn] = useState<string | null>(null);
+  const total = parts.reduce((a, p) => a + p.value, 0);
+  const gap = parts.length > 1 ? 1.2 : 0;
+  let start = 0;
   return (
-    <div className="bar-chart" role="img" aria-label={label}>
-      <div className="bc-plot" style={{ height }}>
-        <span className="bc-max">{max}</span>
-        {data.map((d) => (
-          <div key={d.x} className="bc-col">
-            <div className="bc-bar" style={{ height: `${(d.value / max) * 100}%` }} />
-            <div className="bc-tip">{d.tip}</div>
-          </div>
+    <div className="donut">
+      <div className="donut-ring" role="img" aria-label={label}>
+        <svg viewBox="0 0 120 120" aria-hidden>
+          <circle className="donut-track" cx="60" cy="60" r="48" pathLength="100" />
+          {parts.map((p) => {
+            const share = (p.value / total) * 100;
+            const from = start;
+            start += share;
+            return <circle key={p.key} className={on && on !== p.key ? "off" : ""} cx="60" cy="60" r="48" pathLength="100" stroke={p.color} strokeDasharray={`${Math.max(0.4, share - gap)} 100`} strokeDashoffset={-from}
+              onMouseEnter={() => setOn(p.key)} onMouseLeave={() => setOn(null)} />;
+          })}
+        </svg>
+        <strong>{format(parts.find((p) => p.key === on)?.value ?? total)}</strong>
+      </div>
+      <ul>
+        {parts.map((p) => (
+          <li key={p.key} onMouseEnter={() => setOn(p.key)} onMouseLeave={() => setOn(null)}>
+            <button onClick={p.onClick} disabled={!p.onClick}><i style={{ background: p.color }} /><span className="donut-name">{p.name}</span><b>{format(p.value)}</b></button>
+          </li>
         ))}
-      </div>
-      <div className="bc-axis">
-        {data.map((d, i) => <span key={d.x}>{i === 0 || i === mid || i === data.length - 1 ? d.x : ""}</span>)}
-      </div>
+      </ul>
     </div>
   );
 }

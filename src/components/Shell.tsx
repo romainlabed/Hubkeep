@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, type Dashboard, type Item } from "../lib/api";
 import { eventMeta } from "../lib/events";
 import { timeAgo } from "../lib/format";
+import { AgentsButton } from "./AgentsPanel";
 import { Popover } from "./controls";
 import { openTerminal } from "./Sessions";
 import { useLang, useT } from "../lib/i18n";
@@ -14,7 +15,6 @@ export type Page = { name: "dashboard" | "stats" | "projects" | "project" | "inb
 export function TitleBar({ dash, theme, onTheme, go }: { dash: Dashboard | null; theme: "light" | "dark"; onTheme: () => void; go: (p: Page) => void }) {
   const t = useT();
   const w = getCurrentWindow();
-  const working = dash?.sessions.filter((s) => s.state === "working").length ?? 0;
   const waiting = dash?.sessions.filter((s) => s.state === "waiting").length ?? 0;
   const serverOk = dash ? !dash.server_error : true;
   const bell = useRef<HTMLButtonElement>(null);
@@ -26,11 +26,7 @@ export function TitleBar({ dash, theme, onTheme, go }: { dash: Dashboard | null;
         <span data-tauri-drag-region>Hubkeep</span>
       </div>
       <div className="tb-info" data-tauri-drag-region>
-        {working > 0 && (
-          <button className="tb-text" onClick={() => go({ name: "dashboard" })} title={t("activeAgents")}>
-            <Bot size={14} /> {working} {t("tbWorking")}
-          </button>
-        )}
+        <AgentsButton dash={dash} go={go} />
         <button className={`tb-text tb-live ${serverOk ? "" : "bad"}`} onClick={() => go({ name: "settings", tab: "integration" })} title={dash?.server_error ?? t("tbServerOk")}>
           <span className="tb-dot" /> {serverOk ? t("tbOnline") : t("tbOffline")}
         </button>

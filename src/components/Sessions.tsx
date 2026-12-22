@@ -1,7 +1,7 @@
 import { ExternalLink, GitBranch, Play, Sparkles, Terminal, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { api, type Session } from "../lib/api";
-import { dateTime, timeAgo } from "../lib/format";
+import { dateTime, duration, timeAgo } from "../lib/format";
 import { useAction } from "../lib/hooks";
 import { useLang, useT, type Key } from "../lib/i18n";
 import { toast } from "./controls";
@@ -13,6 +13,33 @@ export async function openTerminal(s: Session, t: (k: Key) => string) {
   const r = await api.resumeSession(s.id).catch((e) => void toast(String(e), true));
   if (r === "not_found") toast(t("tabNotFound"), true);
   if (r === "opened" && s.state !== "ended") toast(t("newTabOpened"));
+}
+
+/** Time worked on the task against the range the agent announced. */
+export function Progress({ s }: { s: Session }) {
+  const t = useT();
+  if (!s.est_min || !s.est_max || s.state === "ended") return null;
+  const running = s.state === "working" || s.state === "background";
+  const worked = s.worked_s + (running && s.state_since ? Math.max(0, Date.now() / 1000 - s.state_since) : 0);
+  const spent = duration(worked * 1000);
+  const range = s.est_min === s.est_max ? `${s.est_max} min` : `${s.est_min}–${s.est_max} min`;
+  const done = s.state === "idle";
+  const late = !done && worked > s.est_max * 60;
+  // never 100 % before the agent says it is over
+  const percent = done ? 100 : Math.min(99, Math.round((worked / (s.est_max * 60)) * 100));
+  return (
+    <div className={`progress ${done ? "tone-good" : late ? "tone-warn" : ""}`}>
+      <div className="row between small">
+        <b>{done ? t("progressDone") : late ? t("progressLate") : `≈ ${percent} %`}</b>
+        <span className="muted">{t("progressOf", { spent, range })}</span>
+      </div>
+      <div className="progress-track" role="progressbar" aria-label={t("progress")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
+        {/* from the low estimate on, the agent may finish at any time */}
+        {!done && !late && <span className="progress-window" style={{ left: `${(s.est_min / s.est_max) * 100}%` }} />}
+        <i style={{ width: `${late ? 100 : percent}%` }} />
+      </div>
+    </div>
+  );
 }
 
 export function SessionCard({ s, onProject, full }: { s: Session; onProject?: () => void; full?: boolean }) {
@@ -38,6 +65,7 @@ export function SessionCard({ s, onProject, full }: { s: Session; onProject?: ()
       </header>
       {s.branch && <div className="muted small row gap"><GitBranch size={12} /> {s.branch}</div>}
       <p className="task">{s.task || (s.last_prompt?.trimStart().startsWith("<") ? null : s.last_prompt) || "—"}</p>
+      <Progress s={s} />
       {live && s.state !== "working" && s.message && <p className="agent-says">{s.message}</p>}
       {background.length > 0 && (
         <ul className="background-tasks" aria-label={t("background")}>

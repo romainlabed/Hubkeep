@@ -4,7 +4,7 @@ use base64::Engine;
 use serde_json::{json, Value};
 
 const INSTRUCTIONS: &str = "Hubkeep is the developer's hub for all their projects and agents. \
-At session start Hubkeep gives you a session_id: call report_task with it when you begin a task. \
+At session start Hubkeep gives you a session_id: call report_task with it when you begin a task, with your time estimate (minutes_min, minutes_max). \
 Use get_project_context before planning work, add_item to record bugs/ideas/improvements you notice, \
 set_plan to attach a mini-plan, and update_item to move items to doing, then to review when finished (the developer moves them to done). \
 Before taking a ticket, check list_sessions and claim it with claim_item so other agents leave it alone; \

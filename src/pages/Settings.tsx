@@ -293,7 +293,7 @@ const MCP_TOOL_INFO: Record<string, [write: boolean, label: Txt]> = {
   list_labels: [false, L("List the labels in use", "Lister les étiquettes utilisées")],
   list_events: [false, L("Read the event log", "Lire le journal des événements")],
   get_inbox: [false, L("Read the inbox notes to triage", "Lire les notes de la boîte de réception à trier")],
-  report_task: [true, L("Report the current task of a session (live dashboard)", "Indiquer la tâche en cours d'une session (tableau de bord en direct)")],
+  report_task: [true, L("Report a session's current task and time estimate (live dashboard)", "Indiquer la tâche en cours d'une session et sa durée estimée (tableau de bord en direct)")],
   add_item: [true, L("Create tickets", "Créer des tickets")],
   update_item: [true, L("Edit tickets (status, priority, labels, move…)", "Modifier les tickets (statut, priorité, étiquettes, déplacement…)")],
   set_plan: [true, L("Write a ticket's plan", "Écrire le plan d'un ticket")],

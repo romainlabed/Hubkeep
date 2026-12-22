@@ -75,33 +75,23 @@ pub fn save_settings(state: State<Shared>, settings: Settings) -> R<Vec<String>>
 #[tauri::command]
 pub fn dashboard(state: State<Shared>) -> R<Value> {
     let conn = state.db.lock().unwrap();
-    let sessions = db::query(&conn, "SELECT s.*, p.name AS project_name FROM sessions s JOIN projects p ON p.id = s.project_id
-        WHERE s.state != 'ended' ORDER BY CASE s.state WHEN 'waiting' THEN 0 WHEN 'working' THEN 1 ELSE 2 END, s.last_event_at DESC", &[]).map_err(e)?;
-    let recent = db::query(&conn, "SELECT s.*, p.name AS project_name FROM sessions s JOIN projects p ON p.id = s.project_id
+    let sessions = db::query(&conn, "SELECT s.*, p.name AS project_name, p.color AS project_color, p.logo_path AS project_logo,
+        (SELECT json_group_array(json_object('id', i.id, 'title', i.title)) FROM items i WHERE i.claimed_by = s.id) AS claimed FROM sessions s JOIN projects p ON p.id = s.project_id
+        WHERE s.state != 'ended' ORDER BY CASE s.state WHEN 'waiting' THEN 0 WHEN 'working' THEN 1 WHEN 'background' THEN 2 ELSE 3 END, s.last_event_at DESC", &[]).map_err(e)?;
+    let recent = db::query(&conn, "SELECT s.*, p.name AS project_name, p.color AS project_color, p.logo_path AS project_logo,
+        (SELECT json_group_array(json_object('id', i.id, 'title', i.title)) FROM items i WHERE i.claimed_by = s.id) AS claimed FROM sessions s JOIN projects p ON p.id = s.project_id
         WHERE s.state = 'ended' ORDER BY s.ended_at DESC LIMIT 8", &[]).map_err(e)?;
     let events = db::query(&conn, "SELECT e.*, p.name AS project_name FROM events e LEFT JOIN projects p ON p.id = e.project_id
         WHERE e.kind NOT IN ('prompt','stop') ORDER BY e.id DESC LIMIT 30", &[]).map_err(e)?;
-    let stats = db::query_one(&conn, "SELECT
-        (SELECT count(*) FROM projects WHERE status = 'active') AS projects,
-        (SELECT count(*) FROM items WHERE status IN ('todo','doing','review')) AS open_items,
-        (SELECT count(*) FROM items WHERE status = 'inbox') AS inbox,
-        (SELECT count(*) FROM items WHERE status = 'done' AND updated_at >= date('now','-7 day')) AS done_week", &[]).map_err(e)?;
+    let stats = db::query_one(&conn, "SELECT count(*) AS inbox FROM items WHERE status = 'inbox'", &[]).map_err(e)?;
     let recap = db::query_one(&conn, "SELECT * FROM recaps ORDER BY id DESC LIMIT 1", &[]).map_err(e)?;
-    // charts: last 14 local days, backlog by status, busiest projects this week
-    let daily = db::query(&conn, "WITH RECURSIVE d(day) AS (SELECT date('now','localtime','-13 day') UNION ALL SELECT date(day,'+1 day') FROM d WHERE day < date('now','localtime'))
-        SELECT d.day,
-          (SELECT count(*) FROM sessions s WHERE date(s.started_at,'localtime') = d.day) AS sessions,
-          (SELECT count(*) FROM items i WHERE i.status = 'done' AND date(i.updated_at,'localtime') = d.day) AS done
-        FROM d ORDER BY d.day", &[]).map_err(e)?;
     let backlog = db::query_one(&conn, "SELECT
         (SELECT count(*) FROM items WHERE status = 'inbox') AS inbox,
         (SELECT count(*) FROM items WHERE status = 'todo') AS todo,
         (SELECT count(*) FROM items WHERE status = 'doing') AS doing,
         (SELECT count(*) FROM items WHERE status = 'review') AS review,
         (SELECT count(*) FROM items WHERE status = 'done') AS done", &[]).map_err(e)?;
-    let top = db::query(&conn, "SELECT p.id, p.name, p.color, p.logo_path, count(*) AS sessions FROM sessions s JOIN projects p ON p.id = s.project_id
-        WHERE s.started_at >= datetime('now','-7 day') GROUP BY p.id ORDER BY sessions DESC LIMIT 5", &[]).map_err(e)?;
-    Ok(json!({"sessions": sessions, "recent": recent, "events": events, "stats": stats, "recap": recap, "daily": daily, "backlog": backlog, "top": top, "server_error": *state.server_error.read().unwrap()}))
+    Ok(json!({"sessions": sessions, "recent": recent, "events": events, "stats": stats, "recap": recap, "backlog": backlog, "server_error": *state.server_error.read().unwrap()}))
 }
 
 /// `from` and `to`: local days, both included.
