@@ -1,12 +1,14 @@
 import { Bot, ExternalLink, GitBranch, Play, Target } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import type { Dashboard, Session, SessionState } from "../lib/api";
+import type { Dashboard, Session, SessionState, TopBar } from "../lib/api";
+import { AgentMark } from "../lib/agents";
 import { timeAgo } from "../lib/format";
 import { useLang, useT, type Key } from "../lib/i18n";
 import { Popover } from "./controls";
 import { SessionDetails } from "./SessionDetails";
 import { openTerminal, Progress } from "./Sessions";
 import type { Page } from "./Shell";
+import { AgentDots } from "./TopBar";
 import { ProjectLogo, StateBadge } from "./ui";
 
 const GROUPS: [SessionState, Key][] = [["waiting", "waitingForYou"], ["working", "gWorking"], ["background", "gBackground"], ["idle", "gIdle"], ["ended", "gEnded"]];
@@ -22,7 +24,7 @@ function AgentRow({ s, onDetails, onOpen, go }: { s: Session; onDetails: () => v
       <button className="card-hit" onClick={onDetails} aria-label={t("sessionDetails")} title={t("sessionDetails")} />
       <header>
         <span className="row gap"><ProjectLogo name={s.project_name ?? "?"} size={26} project={{ id: s.project_id, color: s.project_color, logo_path: s.project_logo }} /> <b>{s.project_name}</b></span>
-        <StateBadge state={s.state} />
+        <span className="row gap"><AgentMark agent={s.agent} /> <StateBadge state={s.state} /></span>
       </header>
       <p className="task">{s.task || prompt || "—"}</p>
       {s.state === "waiting" && s.message && <p className="agent-says">{s.message}</p>}
@@ -32,14 +34,14 @@ function AgentRow({ s, onDetails, onOpen, go }: { s: Session; onDetails: () => v
       <Progress s={s} />
       <footer>
         <span className="muted small row gap">{timeAgo(s.ended_at ?? s.last_event_at, lang)}{s.branch && <><GitBranch size={12} /> {s.branch}</>}</span>
-        <button className="btn small" onClick={onOpen}>{live ? <><ExternalLink size={14} /> {t("openTab")}</> : <><Play size={14} /> {t("resume")}</>}</button>
+        <button className="btn small" onClick={onOpen}>{live ? <><ExternalLink size={14} /> {t(s.conversation_id ? "openChat" : "openTab")}</> : <><Play size={14} /> {t("resume")}</>}</button>
       </footer>
     </article>
   );
 }
 
-/** Title bar button: how many agents run; opens the list of all of them, and of those that just ended. */
-export function AgentsButton({ dash, go }: { dash: Dashboard | null; go: (p: Page) => void }) {
+/** Title bar button: the running agents by state; opens the list of all of them, and of those that just ended. */
+export function AgentsButton({ dash, bar, go }: { dash: Dashboard | null; bar: TopBar; go: (p: Page) => void }) {
   const t = useT();
   const anchor = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
@@ -52,14 +54,12 @@ export function AgentsButton({ dash, go }: { dash: Dashboard | null; go: (p: Pag
   }, [open]);
   const live = dash?.sessions ?? [];
   const ended = (dash?.recent ?? []).filter((s) => s.ended_at && Date.now() - new Date(s.ended_at).getTime() < 86_400_000);
-  const count = (state: SessionState) => live.filter((s) => s.state === state).length;
   const show = (s: Session) => { setOpen(false); setDetails(null); openTerminal(s, t); };
   const close = () => setOpen(false);
   return (
     <>
-      <button ref={anchor} className={`tb-text ${open ? "on" : ""}`} onClick={() => setOpen(!open)} aria-expanded={open} title={t("activeAgents")}>
-        <Bot size={14} /> {count("working") > 0 ? `${count("working")} ${t("tbWorking")}` : t("agents")}
-        {count("waiting") > 0 && <span className="tb-wait">{count("waiting")} {t("tbWaiting")}</span>}
+      <button ref={anchor} className={`tb-text ${open ? "on" : ""}`} onClick={() => setOpen(!open)} aria-expanded={open} aria-label={t("activeAgents")}>
+        <AgentDots sessions={live} bar={bar} />
       </button>
       {open && anchor.current && (
         <Popover anchor={anchor.current} onClose={close} width={474}>

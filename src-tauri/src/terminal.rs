@@ -164,6 +164,9 @@ pub async fn watch(state: Shared) {
 
 /// A click on a notification: the agent's tab, or Hubkeep itself when there is no tab to show.
 pub fn clicked(state: &AppState, sid: &str) {
+    if crate::convo::clicked(state, sid) {
+        return;
+    }
     let shown = paths::safe_session_id(sid)
         && live(state).unwrap_or_default().iter().find(|l| l.session_id == sid).is_some_and(|l| {
             focus(state, l).unwrap_or_else(|err| {

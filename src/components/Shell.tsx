@@ -1,24 +1,31 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getVersion } from "@tauri-apps/api/app";
-import { BarChart3, Bell, BellOff, Bot, Hourglass, FolderKanban, Inbox, LayoutDashboard, Minus, Moon, NotebookText, Plus, Settings, Square, Sun, X } from "lucide-react";
+import { BarChart3, Bell, BellOff, Bot, Hourglass, FolderKanban, Inbox, LayoutDashboard, LayoutGrid, MessagesSquare, Minus, Moon, NotebookText, Plus, Settings, Sparkles, Square, Sun, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { api, type Dashboard, type Item } from "../lib/api";
+import { api, type AgentId, type Dashboard, type TopBar } from "../lib/api";
 import { eventMeta } from "../lib/events";
 import { timeAgo } from "../lib/format";
 import { AgentsButton } from "./AgentsPanel";
+import { useAction, useLive } from "../lib/hooks";
+import { ChatList } from "./ChatList";
 import { Popover } from "./controls";
 import { openTerminal } from "./Sessions";
+import { QuotaTicker } from "./TopBar";
+import { ErrorLine, Spinner } from "./ui";
 import { useLang, useT } from "../lib/i18n";
 
-export type Page = { name: "dashboard" | "stats" | "projects" | "project" | "inbox" | "assistant" | "recaps" | "settings"; projectId?: number; tab?: string };
+export type Page = { name: "dashboard" | "stats" | "projects" | "project" | "inbox" | "assistant" | "recaps" | "settings" | "chat"; projectId?: number; tab?: string; chatId?: number; agent?: AgentId; draft?: string }; // chat without an id: a new conversation, with `agent`
 
-export function TitleBar({ dash, theme, onTheme, go }: { dash: Dashboard | null; theme: "light" | "dark"; onTheme: () => void; go: (p: Page) => void }) {
+export function TitleBar({ dash, bar, theme, onTheme, go }: { dash: Dashboard | null; bar: TopBar; theme: "light" | "dark"; onTheme: () => void; go: (p: Page) => void }) {
   const t = useT();
   const w = getCurrentWindow();
   const waiting = dash?.sessions.filter((s) => s.state === "waiting").length ?? 0;
   const serverOk = dash ? !dash.server_error : true;
   const bell = useRef<HTMLButtonElement>(null);
   const [notifOpen, setNotifOpen] = useState(false);
+  const box = useRef<HTMLButtonElement>(null);
+  const [inboxOpen, setInboxOpen] = useState(false);
+  const inbox = dash?.stats.inbox ?? 0;
   return (
     <div className="titlebar" data-tauri-drag-region>
       <div className="brand" data-tauri-drag-region>
@@ -26,18 +33,25 @@ export function TitleBar({ dash, theme, onTheme, go }: { dash: Dashboard | null;
         <span data-tauri-drag-region>Hubkeep</span>
       </div>
       <div className="tb-info" data-tauri-drag-region>
-        <AgentsButton dash={dash} go={go} />
+        {bar.quotas && <QuotaTicker bar={bar} go={go} />}
+        {bar.agents && <AgentsButton dash={dash} bar={bar} go={go} />}
         <button className={`tb-text tb-live ${serverOk ? "" : "bad"}`} onClick={() => go({ name: "settings", tab: "integration" })} title={dash?.server_error ?? t("tbServerOk")}>
           <span className="tb-dot" /> {serverOk ? t("tbOnline") : t("tbOffline")}
         </button>
+        <button ref={box} className={`tb-icon ${inboxOpen ? "on" : ""}`} onClick={() => setInboxOpen(!inboxOpen)} title={t("inbox")} aria-label={t("inbox")} aria-expanded={inboxOpen}>
+          <Inbox size={16} />
+          {inbox > 0 && <span className="tb-badge">{inbox}</span>}
+        </button>
+        {inboxOpen && box.current && <InboxPanel anchor={box.current} go={(p) => { setInboxOpen(false); go(p); }} onClose={() => setInboxOpen(false)} />}
         <button ref={bell} className={`tb-icon ${notifOpen ? "on" : ""}`} onClick={() => setNotifOpen(!notifOpen)} aria-label={t("tbNotifications")} aria-expanded={notifOpen}>
           <Bell size={16} />
-          {waiting + (dash?.stats.inbox ?? 0) > 0 && <span className={`tb-badge ${waiting ? "warn" : ""}`}>{waiting + (dash?.stats.inbox ?? 0)}</span>}
+          {waiting > 0 && <span className="tb-badge warn">{waiting}</span>}
         </button>
         {notifOpen && bell.current && <Notifications anchor={bell.current} dash={dash} go={(p) => { setNotifOpen(false); go(p); }} onClose={() => setNotifOpen(false)} />}
         <button className="tb-icon" onClick={onTheme} title={theme === "dark" ? t("tbLight") : t("tbDark")} aria-label={theme === "dark" ? t("tbLight") : t("tbDark")}>
           {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
         </button>
+        <button className="tb-icon" onClick={() => go({ name: "settings" })} title={t("settings")} aria-label={t("settings")}><Settings size={16} /></button>
       </div>
       <div className="win-controls">
         <button onClick={() => w.minimize()} aria-label="Minimize"><Minus size={15} /></button>
@@ -48,32 +62,40 @@ export function TitleBar({ dash, theme, onTheme, go }: { dash: Dashboard | null;
   );
 }
 
-export function Sidebar({ page, go, inboxCount, onCapture }: { page: Page; go: (p: Page) => void; inboxCount: number; onCapture: () => void }) {
+/** Two modes: the hub (projects, stats, tickets) and the conversations with the agents. */
+export function Sidebar({ page, go, onMode, dash, onCapture }: { page: Page; go: (p: Page) => void; onMode: (chat: boolean) => void; dash: Dashboard | null; onCapture: () => void }) {
   const t = useT();
   const [version, setVersion] = useState("");
   useEffect(() => {
     getVersion().then(setVersion);
   }, []);
-  const nav: [Page["name"], ReactNode, string, number?][] = [
+  const convos = useLive(api.listConversations);
+  const chat = page.name === "chat";
+  const waiting = convos.data?.filter((c) => c.state === "waiting" && !c.archived).length ?? 0;
+  const nav: [Page["name"], ReactNode, string][] = [
     ["dashboard", <LayoutDashboard size={18} />, t("dashboard")],
     ["stats", <BarChart3 size={18} />, t("stats")],
     ["projects", <FolderKanban size={18} />, t("projects")],
-    ["inbox", <Inbox size={18} />, t("inbox"), inboxCount],
     ["assistant", <Bot size={18} />, t("assistant")],
     ["recaps", <NotebookText size={18} />, t("recaps")],
-    ["settings", <Settings size={18} />, t("settings")],
   ];
   const current = page.name === "project" ? "projects" : page.name;
   return (
     <nav className="sidebar">
-      {nav.map(([name, icon, label, count]) => (
+      <div className="segmented side-modes">
+        <button className={chat ? "" : "on"} aria-pressed={!chat} onClick={() => chat && onMode(false)}><LayoutGrid size={15} /> Hub</button>
+        <button className={chat ? "on" : ""} aria-pressed={chat} onClick={() => !chat && onMode(true)}>
+          <MessagesSquare size={15} /> Chat
+          {!chat && waiting > 0 && <span className="side-dot" role="img" aria-label={t("waitingForYou")} title={t("waitingForYou")} />}
+        </button>
+      </div>
+      {chat ? <ChatList convos={convos.data} dash={dash} current={page.chatId ?? null} go={go} /> : nav.map(([name, icon, label]) => (
         <button key={name} className={`nav ${current === name ? "active" : ""}`} onClick={() => go({ name })}>
           {icon}
           <span>{label}</span>
-          {!!count && <span className="count">{count}</span>}
         </button>
       ))}
-      <div className="grow" />
+      {!chat && <div className="grow" />}
       <button className="capture-btn" onClick={onCapture}>
         <Plus size={18} />
         <span>{t("capture")}</span>
@@ -85,20 +107,55 @@ export function Sidebar({ page, go, inboxCount, onCapture }: { page: Page; go: (
 
 const NOTIFY_KINDS = ["agent_message", "agent_error", "waiting", "conflict", "session_end", "summary", "item_added", "captured", "agent_launched"];
 
-/** Bell panel: agents waiting for the user, latest inbox notes, recent notable events. */
+/** Inbox panel: the latest notes, and their triage by the assistant. */
+function InboxPanel({ anchor, go, onClose }: { anchor: HTMLElement; go: (p: Page) => void; onClose: () => void }) {
+  const t = useT();
+  const lang = useLang();
+  const { data } = useLive(() => api.listItems(null, "inbox"));
+  const { busy, error, run } = useAction();
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, [onClose]);
+  return (
+    <Popover anchor={anchor} onClose={onClose} width={380}>
+      <div className="notif">
+        <header className="notif-head">
+          <strong>{t("inbox")}</strong>
+          <span className="row gap">
+            <button className="btn small" disabled={busy || !data?.length} onClick={() => run(async () => { await api.triageInbox(null); go({ name: "assistant" }); })}>{busy ? <Spinner /> : <Sparkles size={13} />} {t("triage")}</button>
+            <button className="link small" onClick={() => go({ name: "inbox" })}>{t("seeAll")}</button>
+          </span>
+        </header>
+        <ErrorLine error={error} />
+        {data?.length === 0 && <div className="notif-empty"><Inbox size={22} /><span>{t("inboxEmpty")}</span></div>}
+        <section>
+          {data?.slice(0, 8).map((i) => (
+            <button key={i.id} className="notif-row tone-accent" onClick={() => go({ name: "inbox" })}>
+              <span className="feed-ico"><Inbox size={13} /></span>
+              <span className="notif-text"><b className="clamp">{i.title}</b>{i.project_name && <span>{i.project_name}</span>}</span>
+              <time>{timeAgo(i.created_at, lang)}</time>
+            </button>
+          ))}
+        </section>
+      </div>
+    </Popover>
+  );
+}
+
+/** Bell panel: agents waiting for the user, recent notable events. */
 function Notifications({ anchor, dash, go, onClose }: { anchor: HTMLElement; dash: Dashboard | null; go: (p: Page) => void; onClose: () => void }) {
   const t = useT();
   const lang = useLang();
-  const [inbox, setInbox] = useState<Item[] | null>(null);
   useEffect(() => {
-    api.listItems(null, "inbox").then(setInbox, () => setInbox([]));
     const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", k);
     return () => window.removeEventListener("keydown", k);
   }, [onClose]);
   const waiting = dash?.sessions.filter((s) => s.state === "waiting") ?? [];
   const events = (dash?.events ?? []).filter((e) => NOTIFY_KINDS.includes(e.kind)).slice(0, 6);
-  const empty = !waiting.length && !inbox?.length && !events.length;
+  const empty = !waiting.length && !events.length;
 
   return (
     <Popover anchor={anchor} onClose={onClose} width={380}>
@@ -112,22 +169,10 @@ function Notifications({ anchor, dash, go, onClose }: { anchor: HTMLElement; das
           <section>
             <h4>{t("waitingForYou")}</h4>
             {waiting.map((s) => (
-              <button key={s.id} className="notif-row tone-warn" onClick={() => { onClose(); openTerminal(s, t); }}>
+              <button key={s.id} className="notif-row tone-waiting" onClick={() => { onClose(); openTerminal(s, t); }}>
                 <span className="feed-ico"><Hourglass size={13} /></span>
                 <span className="notif-text"><b>{s.project_name}</b><span className="clamp">{s.message || s.task || s.last_prompt || "—"}</span></span>
                 <time>{timeAgo(s.last_event_at, lang)}</time>
-              </button>
-            ))}
-          </section>
-        )}
-        {!!inbox?.length && (
-          <section>
-            <h4>{t("inbox")} <span className="muted">{inbox.length}</span></h4>
-            {inbox.slice(0, 3).map((i) => (
-              <button key={i.id} className="notif-row tone-accent" onClick={() => go({ name: "inbox" })}>
-                <span className="feed-ico"><Inbox size={13} /></span>
-                <span className="notif-text"><b className="clamp">{i.title}</b>{i.project_name && <span>{i.project_name}</span>}</span>
-                <time>{timeAgo(i.created_at, lang)}</time>
               </button>
             ))}
           </section>

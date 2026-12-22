@@ -39,7 +39,7 @@ pub fn handle(state: &Shared, msg: &Value) -> Option<Value> {
         })),
         "ping" => Ok(json!({})),
         "tools/list" => Ok(json!({
-            "tools": tools::definitions().into_iter().filter(|d| !disabled.iter().any(|x| x == d.0)).map(|(name, description, schema, _)| json!({
+            "tools": tools::definitions().into_iter().filter(|d| !disabled.iter().any(|x| x == d.0)).map(|(name, description, schema)| json!({
                 "name": name, "description": description, "inputSchema": schema
             })).collect::<Vec<_>>()
         })),

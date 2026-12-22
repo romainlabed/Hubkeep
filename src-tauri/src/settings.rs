@@ -1,16 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::path::Path;
-
-/// An assistant API key. The secret itself lives in the Windows Credential Manager, never here.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct AiKey {
-    pub id: String,
-    pub name: String,
-    pub provider: String, // anthropic | openai (any OpenAI-compatible API: OpenAI, Gemini, Mistral, OpenRouter, Ollama…)
-    pub base_url: String, // openai only
-    pub model: String,    // empty = the Assistant model settings (anthropic only)
-}
+use std::{collections::BTreeMap, path::Path};
 
 const CAPTURE_SHORTCUT: &str = "CommandOrControl+Shift+H";
 const SCREENSHOT_SHORTCUT: &str = "CommandOrControl+Shift+J";
@@ -28,6 +17,11 @@ pub struct Settings {
     pub language: String, // fr | en
     pub density: String,  // comfortable | compact
     pub font_size: u32,
+    pub agent_colors: BTreeMap<String, String>, // by state, wherever an agent is shown
+    pub top_bar: TopBar,
+    pub dashboard_bar: TopBar, // the dashboard's quotas: only its quota fields count
+    pub dashboard_linked: bool, // it follows top_bar instead
+    pub quota_refresh_min: u32, // how often the quotas are read again
     // General
     pub close_to_tray: bool,
     pub autostart: bool,
@@ -52,14 +46,15 @@ pub struct Settings {
     pub resume_command: String,
     pub launch_command: String,
     pub stale_minutes: u32,
+    pub chat_mode: String, // what an agent may do in a new conversation: ask | edits | auto
+    pub chat_in_app: bool, // tickets and ended sessions open in the app rather than in Windows Terminal
     // Assistant
-    pub ai_keys: Vec<AiKey>,
-    pub active_ai_key: String,
-    pub model: String,
-    pub summary_model: String,
-    pub effort: String,
+    pub assistant_agent: String, // claude | codex | antigravity, through the user's own plan
+    pub assistant_model: String, // empty = the agent's default
+    pub assistant_effort: String,
+    pub assistant_summary_model: String, // summaries and recaps; empty = the same
+    pub assistant_max_use: u32, // % of the plan above which it no longer works by itself; 100 = never stops
     pub auto_summarize: bool,
-    pub daily_token_cap: u64, // 0 = unlimited
     pub assistant_instructions: String,
     // Notifications
     pub notify_waiting: bool,
@@ -82,6 +77,11 @@ impl Default for Settings {
             language: "fr".into(),
             density: "comfortable".into(),
             font_size: 14,
+            agent_colors: AGENT_COLORS.iter().map(|c| (c.0.into(), c.1.into())).collect(),
+            top_bar: TopBar::default(),
+            dashboard_bar: TopBar { quota_style: "fill".into(), quota_reset: true, ..TopBar::default() },
+            dashboard_linked: false,
+            quota_refresh_min: 5,
             close_to_tray: true,
             autostart: false,
             start_minimized: false,
@@ -104,13 +104,14 @@ impl Default for Settings {
             resume_command: r#"wt.exe -w 0 nt --title "{title}" --suppressApplicationTitle wsl.exe -d {distro} --cd "{cwd}" -- {shell} -lic "claude --resume {session}""#.into(),
             launch_command: r#"wt.exe -w 0 nt --title "{title}" --suppressApplicationTitle wsl.exe -d {distro} --cd "{cwd}" -- {shell} -lic "claude \"$(cat '{prompt_file}')\"""#.into(),
             stale_minutes: 30,
-            ai_keys: vec![],
-            active_ai_key: String::new(),
-            model: "claude-opus-5-5".into(),
-            summary_model: "claude-opus-5-5".into(),
-            effort: "medium".into(),
+            chat_mode: "edits".into(),
+            chat_in_app: true,
+            assistant_agent: "claude".into(),
+            assistant_model: String::new(),
+            assistant_effort: String::new(),
+            assistant_summary_model: "haiku".into(), // a session summary must not cost what a plan does
+            assistant_max_use: 80,
             auto_summarize: true,
-            daily_token_cap: 2_000_000,
             assistant_instructions: String::new(),
             notify_waiting: true,
             notify_done: true,
@@ -120,6 +121,53 @@ impl Default for Settings {
             health_interval_min: 30,
             dormant_days: 14,
             auto_update: true,
+        }
+    }
+}
+
+const AGENT_COLORS: [(&str, &str); 4] = [("waiting", "#f5a524"), ("working", "#3b82f6"), ("background", "#a855f7"), ("idle", "#22b866")];
+
+/// What the title bar shows of the agents at work and of the AI plans.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TopBar {
+    pub agents: bool,
+    pub display: String, // each (one shape per agent) | count (one per state, with the number) | both | meter (one bar)
+    pub shape: String,   // dot | square | bar | diamond | logo | color (the logo in its own colors)
+    pub overlap: bool,   // agents in the same state overlap
+    pub motion: String,  // of the working ones: none | pulse | halo | wave
+    pub states: Vec<String>,
+    pub quotas: bool,
+    pub quota_agents: Vec<String>,
+    pub quota_style: String, // ring | bar | fill | blocks | text
+    pub quota_logo: bool,
+    pub quota_name: bool,
+    pub quota_short: bool, // windows of a few hours
+    pub quota_long: bool,  // windows of days
+    pub quota_reset: bool,
+    pub quota_rotate: bool, // one AI at a time
+    pub quota_seconds: u32,
+}
+
+impl Default for TopBar {
+    fn default() -> Self {
+        Self {
+            agents: true,
+            display: "each".into(),
+            shape: "dot".into(),
+            overlap: true,
+            motion: "halo".into(),
+            states: AGENT_COLORS.iter().map(|c| c.0.into()).collect(),
+            quotas: true,
+            quota_agents: ["claude", "codex", "antigravity"].map(String::from).to_vec(),
+            quota_style: "ring".into(),
+            quota_logo: true,
+            quota_name: true,
+            quota_short: true,
+            quota_long: true,
+            quota_reset: false,
+            quota_rotate: true,
+            quota_seconds: 10,
         }
     }
 }
@@ -135,6 +183,10 @@ impl Settings {
             if raw["capture_screenshot"] == true && !s.capture_shortcut.is_empty() {
                 std::mem::swap(&mut s.capture_shortcut, &mut s.capture_screenshot_shortcut);
             }
+        }
+        // the title bar had these colors to itself
+        if let (None, Ok(c)) = (raw.get("agent_colors"), serde_json::from_value(raw["top_bar"]["colors"].clone())) {
+            s.agent_colors = c;
         }
         // untouched old default commands move to the new ones; customized ones are left alone
         let d = Self::default();
@@ -164,7 +216,15 @@ mod tests {
         let s = Settings::load(&p);
         assert!(s.resume_command.contains("--suppressApplicationTitle"));
         assert_eq!(s.launch_command, "custom");
-        assert!(s.auto_triage && s.ai_keys.is_empty());
+        assert!(s.auto_triage && s.assistant_agent == "claude");
+        // a file from before the title bar settings, or with only some of them
+        assert!(s.top_bar.agents && s.top_bar.states.len() == 4);
+        assert!(!s.dashboard_linked && s.dashboard_bar.quota_style == "fill" && s.dashboard_bar.quota_agents.len() == 3);
+        let some: Settings = serde_json::from_value(serde_json::json!({"top_bar": {"shape": "bar"}})).unwrap();
+        assert!(some.top_bar.shape == "bar" && some.top_bar.quota_seconds == 10 && some.top_bar.overlap);
+        assert_eq!(s.agent_colors["working"], "#3b82f6");
+        std::fs::write(&p, serde_json::json!({"top_bar": {"colors": {"working": "#ff0000"}}}).to_string()).unwrap();
+        assert_eq!(Settings::load(&p).agent_colors["working"], "#ff0000", "the user's own choice moves along");
         let _ = std::fs::remove_dir_all(dir);
     }
 

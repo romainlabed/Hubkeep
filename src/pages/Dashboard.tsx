@@ -1,12 +1,14 @@
-import { Activity, AlertTriangle, ArrowDownRight, ArrowRight, ArrowUpRight, BarChart3, Bot, CalendarDays, Cpu, FolderKanban, Hourglass, ListTodo, Plug, Sparkles, Sun } from "lucide-react";
+import { Activity, AlertTriangle, ArrowDownRight, ArrowRight, ArrowUpRight, BarChart3, Bot, CalendarDays, Cpu, FolderKanban, Hourglass, ListTodo, Plug, RefreshCw, Sparkles, Sun } from "lucide-react";
 import { useEffect, useState } from "react";
-import { Donut, StackBar, TimeChart } from "../components/charts";
+import { blend, Donut, RankBars, StackBar, TimeChart } from "../components/charts";
 import { modelName } from "../components/SessionDetails";
 import { SessionCard } from "../components/Sessions";
 import type { Page } from "../components/Shell";
+import { QuotaItem, shownLimits } from "../components/TopBar";
 import { Empty, ErrorLine, Markdown, projectColor, ProjectLogo, Spinner } from "../components/ui";
 import { addDays, Calendar, dayKey, listDays, rank, sum, toDate, useMetrics, type Metric } from "../components/usage";
-import { api, type Stats } from "../lib/api";
+import { api, type Stats, type TopBar } from "../lib/api";
+import { AGENT_IDS, problemKind, refreshAgents, useAgents, useFreshAgents } from "../lib/agents";
 import { eventMeta } from "../lib/events";
 import { compact, duration, timeAgo, usd } from "../lib/format";
 import { useAction, useLive } from "../lib/hooks";
@@ -27,8 +29,12 @@ function Week({ stats, metric, setMetric, go }: { stats: Stats; metric: Metric; 
   const project = (id: number) => stats.projects.find((p) => p.id === id);
   const series = rank(rows, (r) => r.project, (r) => r[metric]).map(([id]) => ({ id: String(id), name: project(id)?.name ?? "?", color: projectColor(project(id)?.name ?? "?", project(id)?.color) }));
   const ranking = rank(week, (r) => r.project, (r) => r[metric]);
-  const top = ranking.slice(0, 5);
-  const rest = sum(ranking.slice(5), ([, v]) => v);
+  const total = sum(ranking, ([, v]) => v);
+  // five rows at most, the others together; under 0.5 % they would not be seen
+  const others = sum(ranking.slice(5), ([, v]) => v) > total * 0.005;
+  const top = ranking.slice(0, others ? 4 : 5);
+  const rest = sum(ranking.slice(4), ([, v]) => v);
+  const share = (v: number) => (v / total).toLocaleString(lang, { style: "percent", maximumFractionDigits: 0 });
 
   return (
     <>
@@ -70,14 +76,14 @@ function Week({ stats, metric, setMetric, go }: { stats: Stats; metric: Metric; 
           })} />
         </section>
         <section className="panel">
-          <h2><FolderKanban size={16} /> {t("projectsUsed")}</h2>
+          <div className="section-head"><h2><FolderKanban size={16} /> {t("projectsUsed")}</h2>{total > 0 && <strong className="rank-total">{format(total)}</strong>}</div>
           {ranking.length === 0 ? <p className="muted small">{t("noData")}</p> : (
-            <Donut label={t("projectsUsed")} format={format} parts={[
+            <RankBars big format={format} rows={[
               ...top.map(([id, value]) => {
                 const p = project(id);
-                return { key: String(id), value, color: projectColor(p?.name ?? "?", p?.color), name: <>{p && <ProjectLogo name={p.name} size={20} project={p} />} {p?.name}</>, onClick: () => go({ name: "project", projectId: id }) };
+                return { key: id, value, note: share(value), fill: blend([{ color: projectColor(p?.name ?? "?", p?.color), value }], "right"), name: <>{p && <ProjectLogo name={p.name} size={24} project={p} />} {p?.name}</>, onClick: () => go({ name: "project", projectId: id }) };
               }),
-              ...(rest > 0 ? [{ key: "other", value: rest, color: "var(--text-3)", name: t("others") }] : []),
+              ...(others ? [{ key: "other", value: rest, note: share(rest), fill: "var(--text-3)", name: t("others") }] : []),
             ]} />
           )}
         </section>
@@ -122,7 +128,31 @@ function Today({ stats }: { stats: Stats }) {
   );
 }
 
-export function Dashboard({ go }: { go: (p: Page) => void }) {
+/** What is used of each AI plan. */
+function Quotas({ bar, go }: { bar: TopBar; go: (p: Page) => void }) {
+  const t = useT();
+  const lang = useLang();
+  const agents = useAgents();
+  const check = useAction();
+  const refresh = () => check.run(refreshAgents);
+  useFreshAgents();
+  const shown = AGENT_IDS.filter((id) => bar.quota_agents.includes(id));
+  return (
+    <section className={`quotas ${shown.reduce((n, id) => n + shownLimits(bar, agents[id]).length, 0) > 4 ? "many" : ""}`} aria-label={t("quotas")}>
+      {shown.map((id) => {
+        const a = agents[id];
+        return (
+          <QuotaItem key={id} id={id} info={a} bar={bar} card go={go} title={a?.limits_at ? t("quotaRead", { d: timeAgo(a.limits_at, lang) }) : undefined}>
+            {!a?.limits.length && <small>{a?.error ? t(problemKind(a.error) ?? "cProblem") : check.busy ? t("cChecking") : t("quotaNone")}</small>}
+          </QuotaItem>
+        );
+      })}
+      <button className="icon-btn" aria-label={t("cRecheck")} title={t("cRecheck")} disabled={check.busy} onClick={refresh}>{check.busy ? <Spinner /> : <RefreshCw size={14} />}</button>
+    </section>
+  );
+}
+
+export function Dashboard({ bar, go }: { bar: TopBar; go: (p: Page) => void }) {
   const t = useT();
   const lang = useLang();
   const metrics = useMetrics();
@@ -158,12 +188,13 @@ export function Dashboard({ go }: { go: (p: Page) => void }) {
           <button className="btn primary" onClick={() => go({ name: "settings", tab: "integration" })}>{t("openSettings")}</button>
         </div>
       )}
+      {bar.quotas && bar.quota_agents.length > 0 && <Quotas bar={bar} go={go} />}
       <Week stats={stats} metric={metric} setMetric={setMetric} go={go} />
 
       <section className="panel">
         <div className="section-head">
           <h2><Bot size={16} /> {t("liveAgents")} {data.sessions.length > 0 && <span className="badge">{data.sessions.length}</span>}</h2>
-          {waiting > 0 && <span className="badge warn"><Hourglass size={13} /> {t("waitingForYou")} : {waiting}</span>}
+          {waiting > 0 && <span className="badge state-waiting"><Hourglass size={13} /> {t("waitingForYou")} : {waiting}</span>}
         </div>
         {data.sessions.length === 0 ? (
           <Empty icon={<Bot size={28} />}>{t("noAgents")}</Empty>

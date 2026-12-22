@@ -1,11 +1,35 @@
 import { invoke } from "@tauri-apps/api/core";
 
+export type AgentColors = Record<"waiting" | "working" | "background" | "idle", string>;
+export type TopBar = {
+  agents: boolean;
+  display: "each" | "count" | "both" | "meter";
+  shape: "dot" | "square" | "bar" | "diamond" | "logo" | "color";
+  overlap: boolean;
+  motion: "none" | "pulse" | "halo" | "wave";
+  states: string[];
+  quotas: boolean;
+  quota_agents: string[];
+  quota_style: "ring" | "bar" | "fill" | "blocks" | "text";
+  quota_logo: boolean;
+  quota_name: boolean;
+  quota_short: boolean;
+  quota_long: boolean;
+  quota_reset: boolean;
+  quota_rotate: boolean;
+  quota_seconds: number;
+};
 export type Settings = {
   theme: "system" | "light" | "dark";
   accent: string;
   language: "fr" | "en";
   density: "comfortable" | "compact";
   font_size: number;
+  agent_colors: AgentColors; // by state, wherever an agent is shown
+  top_bar: TopBar;
+  dashboard_bar: TopBar; // only its quota_* fields and `quotas`
+  dashboard_linked: boolean; // the dashboard follows top_bar instead
+  quota_refresh_min: number;
   close_to_tray: boolean;
   autostart: boolean;
   start_minimized: boolean;
@@ -27,13 +51,14 @@ export type Settings = {
   resume_command: string;
   launch_command: string;
   stale_minutes: number;
-  ai_keys: AiKey[];
-  active_ai_key: string;
-  model: string;
-  summary_model: string;
-  effort: string;
+  chat_mode: ChatMode;
+  chat_in_app: boolean;
+  assistant_agent: AgentId;
+  assistant_model: string;
+  assistant_effort: string;
+  assistant_summary_model: string;
+  assistant_max_use: number;
   auto_summarize: boolean;
-  daily_token_cap: number;
   assistant_instructions: string;
   notify_waiting: boolean;
   notify_done: boolean;
@@ -45,7 +70,6 @@ export type Settings = {
   auto_update: boolean;
 };
 
-export type AiKey = { id: string; name: string; provider: "anthropic" | "openai"; base_url: string; model: string };
 
 export type Health = {
   last_commit_at?: string;
@@ -86,6 +110,8 @@ export type Session = {
   project_name?: string;
   project_color?: string | null;
   project_logo?: string | null;
+  agent: AgentId;
+  conversation_id?: number | null; // it runs in the app, in this conversation
   cwd: string;
   branch: string | null;
   state: SessionState;
@@ -152,10 +178,10 @@ export type Run = {
   id: number;
   item_id: number;
   parent_item: number | null; // the ticket being triaged when this one was created
-  kind: "triage" | "revise" | "created";
+  kind: "triage" | "revise" | "plan" | "created";
   prompt: string | null;
   state: "queued" | "running" | "done" | "failed" | "undone";
-  step: string | null; // tool being called
+  step: string | null; // project, code, review or write, then what it is reading
   result: string | null;
   error: string | null;
   created_at: string;
@@ -171,9 +197,41 @@ export type Run = {
 
 export type Comment = { id: number; author: string; body: string; at: string };
 export type Recap = { id: number; period: string; content: string; at: string };
-export type Chat = { id: number; project_id: number | null; title: string; created_at: string };
-export type ChatMessage = { role: "user" | "assistant"; text: string; tools: string[]; images: number; at: string };
 export type Upload = { name: string; mime: string; data: string };
+
+export type AgentId = "claude" | "codex" | "antigravity";
+export type ChatMode = "ask" | "edits" | "auto" | "plan";
+
+/** A conversation with a coding agent, run by the app. */
+export type Conversation = {
+  id: number;
+  project_id: number | null;
+  project_name: string | null;
+  project_color: string | null;
+  project_logo: string | null;
+  agent: AgentId;
+  title: string;
+  cwd: string;
+  branch: string | null;
+  model: string; // "" = the agent's default
+  effort: string;
+  mode: ChatMode;
+  state: "idle" | "working" | "waiting" | "error";
+  unread: number;
+  archived: number;
+  context: number | null;
+  context_window: number | null;
+  created_at: string;
+  updated_at: string;
+};
+export type ToolData = { tool: string; act: string; title: string; status: "running" | "done" | "failed"; output?: string; exit?: number; diffs?: { path: string; diff: string }[] };
+export type EntryData = Partial<ToolData> & { text?: string; code?: string; files?: { name: string; mime: string; path: string }[] };
+export type Entry = { key: string; kind: "user" | "text" | "thinking" | "tool" | "notice" | "error"; data: EntryData; at: string };
+export type Question = { id?: string; question: string; header?: string; multiSelect?: boolean; options?: { label: string; description?: string }[] | null };
+export type Ask = { id: string; kind: "permission" | "question" | "plan"; act: "edit" | "command" | "other"; tool: string; detail: string; paths: string[]; questions: Question[] | null };
+export type ConversationData = { conversation: Conversation; entries: Entry[]; asks: Ask[] };
+export type Limit = { minutes: number | null; used: number; resets_at: number | null; name?: string | null };
+export type AgentInfo = { agent: AgentId; models: { value: string; name: string; efforts: string[] | null; id?: string; default?: boolean; effort?: string | null }[]; defaults: { model?: string | null; effort?: string | null } | null; limits: Limit[]; limits_at: string | null; error: string | null; checked_at: string | null };
 
 /** What was used over some time by one project with one model ("" for what has no model: time, turns, sessions). */
 export type UsageRow = {
@@ -237,32 +295,36 @@ export const api = {
   capture: (projectId: number | null, note: string, files: Upload[]) => invoke<number>("capture", { projectId, note, files }),
   resumeSession: (id: string) => invoke<"focused" | "opened" | "not_found">("resume_session", { id }),
   launchItem: (id: number) => invoke<void>("launch_item", { id }),
+  itemPrompt: (id: number) => invoke<{ prompt: string; project_id: number | null }>("item_prompt", { id }),
+  listConversations: () => invoke<Conversation[]>("list_conversations"),
+  getConversation: (id: number) => invoke<ConversationData>("get_conversation", { id }),
+  createConversation: (n: { project_id: number | null; agent: AgentId; model: string; effort: string; mode: ChatMode; branch: string | null; text: string; files: Upload[] }) => invoke<number>("create_conversation", { new: n }),
+  sendMessage: (id: number, text: string, files: Upload[]) => invoke<void>("send_message", { id, text, files }),
+  answerAsk: (id: number, ask: string, answer: { allow: boolean; always?: boolean; answers?: Record<string, string[]> }) => invoke<boolean>("answer_ask", { id, ask, answer }),
+  interruptConversation: (id: number) => invoke<boolean>("interrupt_conversation", { id }),
+  updateConversation: (id: number, patch: { title?: string; archived?: boolean; model?: string; effort?: string; mode?: ChatMode }) => invoke<void>("update_conversation", { id, patch }),
+  deleteConversation: (id: number) => invoke<void>("delete_conversation", { id }),
+  viewConversation: (id: number | null) => invoke<void>("view_conversation", { id }),
+  adoptSession: (id: string) => invoke<number>("adopt_session", { id }),
+  agentsInfo: () => invoke<AgentInfo[]>("agents_info"),
+  refreshAgents: () => invoke<void>("refresh_agents"),
+  quitApp: () => invoke<void>("quit_app"),
   sessionUsage: (id: string) => invoke<SessionUsage | null>("session_usage", { id }),
   deleteSession: (id: string) => invoke<void>("delete_session", { id }),
   summarizeSession: (id: string) => invoke<string>("summarize_session", { id }),
-  listChats: (projectId: number | null) => invoke<Chat[]>("list_chats", { projectId }),
-  createChat: (projectId: number | null, title: string) => invoke<number>("create_chat", { projectId, title }),
-  deleteChat: (id: number) => invoke<void>("delete_chat", { id }),
-  getChat: (id: number) => invoke<ChatMessage[]>("get_chat", { id }),
-  sendChat: (chatId: number, text: string, files: Upload[]) => invoke<string>("send_chat", { chatId, text, files }),
   triageInbox: (projectId: number | null) => invoke<number>("triage_inbox", { projectId }),
-  assistantRuns: () => invoke<{ runs: Run[]; key: AiKey | null }>("assistant_runs"),
+  assistantRuns: () => invoke<Run[]>("assistant_runs"),
   reviseItem: (id: number, prompt: string | null) => invoke<void>("revise_item", { id, prompt }), // no prompt = triage again
   undoRun: (id: number, force: boolean) => invoke<boolean>("undo_run", { id, force }), // false = the ticket changed since
-  planItem: (id: number) => invoke<string>("plan_item", { id }),
+  planItem: (id: number) => invoke<void>("plan_item", { id }),
   generateRecap: (period: string) => invoke<string>("generate_recap", { period }),
   listRecaps: () => invoke<Recap[]>("list_recaps"),
   refreshHealth: () => invoke<void>("refresh_health"),
-  setAiKeySecret: (id: string, secret: string) => invoke<void>("set_ai_key_secret", { id, secret }),
-  deleteAiKeySecret: (id: string) => invoke<void>("delete_ai_key_secret", { id }),
-  revealAiKey: (id: string) => invoke<string | null>("reveal_ai_key", { id }),
-  hasApiKey: () => invoke<boolean>("has_api_key"),
   saveProjectIcon: (id: number, png: string) => invoke<void>("save_project_icon", { id, png }),
   projectLogo: (id: number) => invoke<string | null>("project_logo", { id }),
   setProjectLogo: (id: number, file: Upload | null) => invoke<void>("set_project_logo", { id, file }),
   integration: () => invoke<Integration>("integration_status"),
   importProjects: () => invoke<number>("import_projects"),
-  usage: () => invoke<{ day: string; input_tokens: number; output_tokens: number }[]>("usage_stats"),
   redetectWsl: () => invoke<void>("redetect_wsl"),
 };
 

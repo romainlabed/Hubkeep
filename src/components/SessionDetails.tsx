@@ -52,7 +52,7 @@ export function SessionDetails({ s, onClose, onOpen }: { s: Session; onClose: ()
       }
       footer={
         <button className="btn primary" onClick={onOpen}>
-          {live ? <><ExternalLink size={15} /> {t("udOpenTerminal")}</> : <><Play size={15} /> {t("resume")}</>}
+          {live ? <><ExternalLink size={15} /> {t(s.conversation_id ? "openChatLong" : "udOpenTerminal")}</> : <><Play size={15} /> {t("resume")}</>}
         </button>
       }
     >

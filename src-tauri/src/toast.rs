@@ -42,7 +42,7 @@ pub fn register(state: &AppState) -> anyhow::Result<()> {
 pub struct Toast<'a> {
     pub title: &'a str,
     pub body: &'a str,
-    pub session: Option<&'a str>, // a click opens its terminal
+    pub session: Option<&'a str>, // a click opens its terminal; "chat-<id>": a conversation of the app
     pub project: Option<i64>,     // whose logo to show
     pub footer: Option<&'a str>,
 }
@@ -73,8 +73,14 @@ pub fn show(state: &AppState, t: &Toast) -> anyhow::Result<()> {
     let s = state.settings();
     let link = format!("{scheme}://open/{}/{}", s.port, t.session.filter(|s| paths::safe_session_id(s)).unwrap_or(""));
     let icon = t.project.and_then(|p| project_icon(state, p)).and_then(|p| tauri::Url::from_file_path(p).ok()).map(|u| u.to_string());
+    let button = match (t.session.is_some_and(|s| s.starts_with("chat-")), s.language == "en") {
+        (true, true) => "Open the conversation",
+        (true, false) => "Ouvrir la conversation",
+        (false, true) => "Open the terminal",
+        (false, false) => "Ouvrir le terminal",
+    };
     let doc = XmlDocument::new()?;
-    doc.LoadXml(&HSTRING::from(xml(t, &link, icon.as_deref(), if s.language == "en" { "Open the terminal" } else { "Ouvrir le terminal" })))?;
+    doc.LoadXml(&HSTRING::from(xml(t, &link, icon.as_deref(), button)))?;
     let toast = ToastNotification::CreateToastNotification(&doc)?;
     if let Some(sid) = t.session {
         // same tag and group = the agent's previous notification is replaced
