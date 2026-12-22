@@ -32,6 +32,8 @@ Le projet est côté Windows (`E:\ProjectDev\Hubkeep`). Depuis WSL, tout se lanc
 - MCP : jamais enregistré par l'app. `/mcp` répond 404 tant que `mcp_enabled` est faux (case « Activer le serveur MCP » dans Intégration). Pour tester `/mcp` sur l'instance de test, mettre `"mcp_enabled":true` dans son `settings.json`.
 - Tester la reprise ou le lancement d'agent : remplacer d'abord dans les paramètres de l'instance de test `resume_command` / `launch_command` par un `echo ... > /tmp/hk-...-test`, sinon un vrai `claude` s'ouvre dans Windows Terminal.
 - `failed to build app` sans détail : l'exe de debug est encore ouvert. Ne fermer que l'instance de debug : `Get-Process hubkeep | ? { $_.Path -like 'E:\ProjectDev\*' } | Stop-Process -Force`.
+- Recompiler sans fermer l'app de debug que l'utilisateur utilise : renommer l'exe ouvert (`mv hubkeep.exe hubkeep-running.exe` dans `target/debug`, pareil dans `target/debug/deps`), Windows l'autorise ; supprimer la copie une fois l'app relancée.
+- Tester sur de vraies données : copier `hubkeep.db*` (avec `-wal` et `-shm`) dans un dossier Linux, puis `VACUUM INTO` vers le dossier de test. Ouvrir la base en direct par `/mnt/c` donne « disk I/O error ».
 - Raccourcis globaux : l'instance de test entre en conflit avec l'app installée. Mettre `capture_shortcut` **et** `capture_screenshot_shortcut` à `""` (sans le second champ, il prend `Ctrl+Shift+J`).
 - Le build de debug ouvre une console, c'est voulu (logs). `windows_subsystem = "windows"` dans `main.rs` ne vaut que pour le build release : vérifier l'absence de console avec un build release.
 - React : un `useEffect(() => expr, ...)` qui renvoie une valeur fait planter le démontage (« l is not a function »). Toujours un bloc `{ ... }`.
@@ -55,3 +57,12 @@ Chaque nouveau tool : l'ajouter à `tools::definitions()` et `tools::call`, à `
 
 Un ticket sans projet (boîte de réception globale) a `project_id` NULL : le lire en `Option<Option<i64>>` (existe ? / projet ?), sinon il passe pour inexistant (« unknown item »).
 
+## Tester les notifications et l'ouverture du terminal avec une vraie session
+
+1. Instance isolée (étape 4 plus haut) avec `notify_*` actifs, `port` 51234 et un `resume_command` neutralisé. Elle prend sa propre identité : liens `hubkeep-test://` et AppUserModelId `fr.romainlabed.hubkeep.test`, jamais ceux de l'app installée.
+2. Vraie session Claude sans les hooks de l'utilisateur : `claude --model haiku --setting-sources project --settings <fichier de hooks vers le port de test> --strict-mcp-config`, dans sa propre fenêtre : `cmd.exe /c "wt.exe -w hktest nt wsl.exe -d Ubuntu -- zsh -lic '...'"` (sans `zsh -lic`, `claude` n'est pas dans le PATH).
+3. Notifications envoyées : PowerShell, `ToastNotificationManager.History.GetHistory('fr.romainlabed.hubkeep.test')`, puis `.Content.GetXml()`. Une notification absente est normale si l'onglet de l'agent est au premier plan.
+4. Un clic prend le focus : ne le simuler que si l'utilisateur est inactif (`GetLastInputInfo`), sinon ses frappes partent dans la fenêtre de test.
+5. Nettoyer ensuite : `reg.exe delete HKCU\Software\Classes\hubkeep-test /f` et `...\AppUserModelId\fr.romainlabed.hubkeep.test /f`, plus le dossier de test.
+
+Statuts lus dans `~/.claude/sessions/<pid>.json` (observés sur Claude Code 2.1.355) : `busy`, `waiting`, `shell` (tour fini, shell de fond actif), `idle`. À la fin d'un shell de fond, Claude relance un tour, puis envoie un `Stop` avec `background_tasks` vide : c'est lui qui notifie.
