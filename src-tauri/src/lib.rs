@@ -11,11 +11,14 @@ mod runs;
 mod scheduler;
 mod server;
 mod settings;
+mod terminal;
+mod toast;
 mod tools;
 mod winctl;
 
 use rusqlite::Connection;
 use settings::Settings;
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
@@ -23,7 +26,6 @@ use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
-use tauri_plugin_notification::NotificationExt;
 
 #[derive(Clone, Default, serde::Serialize)]
 pub struct WslInfo {
@@ -40,6 +42,7 @@ pub struct AppState {
     pub wsl: RwLock<WslInfo>,
     pub server_error: RwLock<Option<String>>,
     pub runs_wake: tokio::sync::Notify, // a run was queued for the assistant
+    pub asked: Mutex<HashSet<String>>,  // sessions whose question was already announced
 }
 
 impl AppState {
@@ -70,7 +73,13 @@ impl AppState {
     }
 
     pub fn notify(&self, title: &str, body: &str) {
-        let _ = self.app.notification().builder().title(title).body(body).show();
+        self.toast(&toast::Toast { title, body, session: None, project: None, footer: None });
+    }
+
+    pub fn toast(&self, t: &toast::Toast) {
+        if let Err(err) = toast::show(self, t) {
+            eprintln!("notification: {err}");
+        }
     }
 
     pub fn settings_path(&self) -> PathBuf {
@@ -80,7 +89,7 @@ impl AppState {
 
 pub type Shared = Arc<AppState>;
 
-fn show_main(app: &AppHandle) {
+pub fn show_main(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.unminimize();
         let _ = w.show();
@@ -143,6 +152,10 @@ pub fn apply_autostart(app: &AppHandle, enabled: bool) {
 }
 
 pub fn run() {
+    // a click on a notification starts us with its link: the running Hubkeep handles it
+    if std::env::args().nth(1).is_some_and(|a| toast::forward_click(&a)) {
+        return;
+    }
     let mut builder = tauri::Builder::default();
     // a test instance (isolated HUBKEEP_DATA_DIR) may run next to the installed app
     if std::env::var_os("HUBKEEP_DATA_DIR").is_none() {
@@ -151,7 +164,6 @@ pub fn run() {
     builder
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
-        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--minimized"])))
         .plugin(
@@ -184,6 +196,7 @@ pub fn run() {
                 wsl: RwLock::new(WslInfo::default()),
                 server_error: RwLock::new(None),
                 runs_wake: tokio::sync::Notify::new(),
+                asked: Mutex::new(HashSet::new()),
             });
             app.manage(state.clone());
             assistant::migrate_legacy_key(&state);
@@ -192,7 +205,14 @@ pub fn run() {
             let s = state.clone();
             std::thread::spawn(move || integration::detect_and_store(&s));
 
+            let s = state.clone();
+            std::thread::spawn(move || {
+                if let Err(err) = toast::register(&s) {
+                    eprintln!("notifications: {err}");
+                }
+            });
             tauri::async_runtime::spawn(server::serve(state.clone()));
+            tauri::async_runtime::spawn(terminal::watch(state.clone()));
             tauri::async_runtime::spawn(scheduler::run(state.clone()));
             runs::recover(&state.db.lock().unwrap())?;
             tauri::async_runtime::spawn(runs::worker(state.clone()));
@@ -284,6 +304,7 @@ pub fn run() {
             commands::reveal_ai_key,
             commands::has_api_key,
             commands::project_logo,
+            commands::save_project_icon,
             commands::set_project_logo,
             commands::integration_status,
             commands::import_projects,

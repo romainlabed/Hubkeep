@@ -190,8 +190,8 @@ export function SettingsPage({ settings, onChange, tab }: { settings: Settings; 
         {section === "notifications" && (
           <>
             <h2>{tr(L("Notifications", "Notifications"))}</h2>
-            {toggle("notify_waiting", L("An agent waits for an answer or a permission", "Un agent attend une réponse ou une permission"))}
-            {toggle("notify_done", L("An agent finished its turn", "Un agent a terminé son tour"))}
+            {toggle("notify_waiting", L("An agent needs you: question, permission or error", "Un agent a besoin de toi : question, permission ou erreur"))}
+            {toggle("notify_done", L("An agent has completely finished (nothing left running in the background)", "Un agent a complètement fini (plus rien ne tourne en arrière-plan)"))}
             {toggle("notify_conflict", L("Several agents work in the same main checkout", "Plusieurs agents travaillent dans le même checkout principal"))}
           </>
         )}
@@ -301,7 +301,7 @@ const MCP_TOOL_INFO: Record<string, [write: boolean, label: Txt]> = {
   get_project_health: [false, L("Read a project's git health (branch, changes, PRs)", "Lire l'état git d'un projet (branche, modifs, PR)")],
   list_recaps: [false, L("Read the daily/weekly recaps", "Lire les récaps quotidiens et hebdomadaires")],
   claim_item: [true, L("Claim or release a ticket so other agents see it is taken", "Prendre ou rendre un ticket pour que les autres agents le voient pris")],
-  notify_user: [true, L("Send you a message (notification panel and Windows notification)", "T'envoyer un message (panneau de notifications et notification Windows)")],
+  notify_user: [true, L("Send you a message (notification panel)", "T'envoyer un message (panneau de notifications)")],
   add_comment: [true, L("Comment on tickets", "Commenter les tickets")],
   delete_item: [true, L("Delete tickets permanently (off by default)", "Supprimer définitivement des tickets (désactivé par défaut)")],
   update_project: [true, L("Edit a project's name, description, status, links", "Modifier le nom, la description, le statut et les liens d'un projet")],

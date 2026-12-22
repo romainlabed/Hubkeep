@@ -1,5 +1,5 @@
 //! Tauri commands called by the UI. Errors are returned as strings for display.
-use crate::{assistant, db, health, integration, launcher, runs, settings::Settings, tools, Shared};
+use crate::{assistant, db, health, integration, launcher, runs, settings::Settings, toast, tools, Shared};
 use base64::Engine;
 use serde_json::{json, Value};
 use tauri::State;
@@ -270,6 +270,12 @@ pub fn project_logo(state: State<Shared>, id: i64) -> R<Option<String>> {
     Ok(Some(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes))))
 }
 
+/// The project's logo or letter tile as the UI draws it, for the notifications.
+#[tauri::command]
+pub fn save_project_icon(state: State<Shared>, id: i64, png: String) -> R<()> {
+    toast::save_icon(&state, id, &base64::engine::general_purpose::STANDARD.decode(png).map_err(e)?).map_err(e)
+}
+
 /// Logo picked or dropped in the UI; None removes it.
 #[tauri::command]
 pub fn set_project_logo(state: State<Shared>, id: i64, file: Option<Upload>) -> R<()> {
@@ -354,7 +360,7 @@ pub fn capture(state: State<Shared>, project_id: Option<i64>, note: String, file
 }
 
 #[tauri::command]
-pub async fn resume_session(state: State<'_, Shared>, id: String) -> R<bool> {
+pub async fn resume_session(state: State<'_, Shared>, id: String) -> R<&'static str> {
     let s = state.inner().clone();
     tokio::task::spawn_blocking(move || launcher::resume(&s, &id)).await.map_err(e)?.map_err(e)
 }

@@ -5,6 +5,7 @@ import { Sidebar, TitleBar, type Page } from "./components/Shell";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { api, type Settings, type Upload } from "./lib/api";
 import { useLive } from "./lib/hooks";
+import { useProjectIcons } from "./lib/projectIcon";
 import { LangContext } from "./lib/i18n";
 import { AssistantPage } from "./pages/Assistant";
 import { Dashboard } from "./pages/Dashboard";
@@ -41,6 +42,8 @@ export default function App() {
       un.then((f) => f());
     };
   }, []);
+
+  useProjectIcons();
 
   useEffect(() => {
     if (!settings) return;

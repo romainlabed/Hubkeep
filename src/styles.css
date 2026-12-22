@@ -202,6 +202,7 @@ input[type="color"]::-webkit-color-swatch { border: 0; border-radius: 50%; }
 .badge { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 20px; font-size: 0.8em; font-weight: 600; white-space: nowrap; background: var(--surface-3); color: var(--text-2); }
 .state-working.badge { background: var(--info-soft); color: var(--info); }
 .state-waiting.badge { background: var(--warn-soft); color: var(--warn-text); }
+.state-background.badge { background: var(--accent-soft); color: var(--accent-text); }
 .state-idle.badge { background: var(--surface-3); color: var(--text-2); }
 .state-ended.badge { background: var(--surface-2); color: var(--text-3); }
 .badge.warn { background: var(--warn-soft); color: var(--warn-text); }
@@ -253,6 +254,12 @@ input[type="color"]::-webkit-color-swatch { border: 0; border-radius: 50%; }
 .session-card footer > span { white-space: nowrap; }
 .session-card header, .session-card footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .session-card .task { color: var(--text-2); font-size: 0.88em; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.session-card footer { margin-top: auto; }
+.session-card .agent-says { background: var(--surface); border-radius: 10px; padding: 8px 10px; font-size: 0.9em; white-space: pre-line; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.background-tasks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; font-size: 0.85em; color: var(--text-2); }
+.background-tasks li { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.background-tasks svg { flex: none; }
+.background-tasks span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .summary { background: var(--surface-2); border-radius: 10px; padding: 9px 11px; font-size: 0.92em; color: var(--text-2); }
 .session-card .summary { background: var(--surface); }
 
@@ -665,6 +672,7 @@ input[type="date"] { font-family: inherit; color-scheme: inherit; }
 .session-card::before { width: 4px; background: var(--tone) !important; }
 .session-card.state-working { --tone: var(--info); }
 .session-card.state-waiting { --tone: var(--warn); }
+.session-card.state-background { --tone: var(--accent); }
 .session-card.state-idle { --tone: var(--good); }
 .session-card.state-ended { --tone: var(--text-3); background: var(--surface-2); border-color: var(--border); }
 .session-card.state-ended::before { opacity: 0.4; }

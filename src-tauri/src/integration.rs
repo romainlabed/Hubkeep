@@ -5,7 +5,18 @@ use std::os::windows::process::CommandExt;
 use std::process::Command;
 
 const MARKER: &str = "/hooks?src=hubkeep";
-pub const HOOK_EVENTS: &[&str] = &["SessionStart", "UserPromptSubmit", "Notification", "Stop", "SessionEnd"];
+/// (event, tools it is limited to)
+const HOOK_EVENTS: &[(&str, Option<&str>)] = &[
+    ("SessionStart", None),
+    ("UserPromptSubmit", None),
+    ("PreToolUse", Some("AskUserQuestion|ExitPlanMode")),
+    ("PermissionRequest", None),
+    ("Elicitation", None),
+    ("Notification", None),
+    ("Stop", None),
+    ("StopFailure", None),
+    ("SessionEnd", None),
+];
 
 pub fn detect(distro: &str) -> WslInfo {
     let mut c = Command::new("wsl.exe");
@@ -77,18 +88,31 @@ pub fn add_hooks(settings: &mut Value, port: u16) {
     if !hooks.is_object() {
         *hooks = json!({});
     }
-    for ev in HOOK_EVENTS {
+    for (ev, tools) in HOOK_EVENTS {
         let list = hooks.as_object_mut().unwrap().entry(*ev).or_insert_with(|| json!([]));
         if let Some(arr) = list.as_array_mut() {
-            arr.push(json!({"hooks": [{"type": "command", "command": hook_command(port), "timeout": 5}]}));
+            let mut group = json!({"hooks": [{"type": "command", "command": hook_command(port), "timeout": 5}]});
+            if let Some(t) = tools {
+                group["matcher"] = json!(t);
+            }
+            arr.push(group);
         }
     }
 }
 
-/// Installed and pointing at the current port.
+/// Every event is hooked and points at the current port (an older Hubkeep hooked fewer events).
+fn has_all_hooks(settings: &Value, port: u16) -> bool {
+    let cmd = hook_command(port);
+    HOOK_EVENTS.iter().all(|(ev, tools)| {
+        settings["hooks"][ev].as_array().is_some_and(|groups| {
+            groups.iter().any(|g| g["matcher"].as_str() == *tools && g["hooks"].as_array().is_some_and(|hs| hs.iter().any(|h| h["command"] == cmd.as_str())))
+        })
+    })
+}
+
 pub fn hooks_installed(state: &AppState) -> bool {
-    let cmd = hook_command(state.settings().port);
-    settings_file(state).ok().and_then(|p| std::fs::read_to_string(p).ok()).map_or(false, |s| s.contains(&cmd))
+    let settings = settings_file(state).ok().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|s| serde_json::from_str(&s).ok());
+    settings.is_some_and(|v: Value| has_all_hooks(&v, state.settings().port))
 }
 
 /// Make ~/.claude/settings.json match the hooks_enabled setting (first launch, port change, toggle).
@@ -191,12 +215,13 @@ mod tests {
     }
 
     #[test]
-    fn installed_check_matches_written_file_and_port() {
-        // hooks_installed searches the raw file text for the command: serde must not escape it
+    fn installed_check_wants_every_event_on_the_current_port() {
         let mut v = json!({});
         add_hooks(&mut v, 40821);
-        let file = serde_json::to_string_pretty(&v).unwrap();
-        assert!(file.contains(&hook_command(40821)));
-        assert!(!file.contains(&hook_command(47821)));
+        assert!(has_all_hooks(&v, 40821));
+        assert!(!has_all_hooks(&v, 47821));
+        assert_eq!(v["hooks"]["PreToolUse"][0]["matcher"], "AskUserQuestion|ExitPlanMode");
+        v["hooks"].as_object_mut().unwrap().remove("StopFailure"); // written by an older version
+        assert!(!has_all_hooks(&v, 40821));
     }
 }

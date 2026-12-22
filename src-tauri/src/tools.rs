@@ -6,7 +6,7 @@ pub const KINDS: &[&str] = &["idea", "bug", "improvement", "task", "note"];
 pub const STATUSES: &[&str] = &["inbox", "todo", "doing", "review", "done", "wontfix"];
 pub const PRIORITIES: &[&str] = &["low", "medium", "high"];
 pub const PROJECT_STATUSES: &[&str] = &["active", "paused", "archived"];
-pub const SESSION_STATES: &[&str] = &["active", "working", "waiting", "idle", "ended"];
+pub const SESSION_STATES: &[&str] = &["active", "working", "waiting", "background", "idle", "ended"];
 
 /// A tool result in a transport-neutral form.
 pub enum Block {
@@ -120,7 +120,7 @@ pub fn definitions() -> Vec<(&'static str, &'static str, Value, bool)> {
                 "release": {"type": "boolean", "description": "Give the item back instead of claiming it"},
                 "force": {"type": "boolean", "description": "Take it even if another live session holds it"}
             }, "required": ["item_id", "session_id"]}), false),
-        ("notify_user", "Send the user a short message: it appears in Hubkeep's notification panel and as a Windows notification. Use it when you finish something important or need a decision; not for routine progress.",
+        ("notify_user", "Send the user a short message: it appears in Hubkeep's notification panel, without a Windows notification (Hubkeep already sends one when you finish or ask something). Use it for a result worth keeping; not for routine progress.",
             json!({"type": "object", "properties": {
                 "message": {"type": "string", "description": "One or two short sentences"},
                 "session_id": {"type": "string"},
@@ -474,10 +474,8 @@ pub fn call(state: &AppState, name: &str, args: &Value) -> anyhow::Result<Vec<Bl
                 Some(p) => Some(db::find_project(&conn, p)?),
                 None => sid.and_then(|s| conn.query_row("SELECT project_id FROM sessions WHERE id = ?1", [s], |r| r.get(0)).ok()),
             };
-            let name: Option<String> = pid.and_then(|p| conn.query_row("SELECT name FROM projects WHERE id = ?1", [p], |r| r.get(0)).ok());
             db::log_event(&conn, sid, pid, "agent_message", &message)?;
             drop(conn);
-            state.notify(&name.map_or("Hubkeep".into(), |n| format!("Hubkeep · {n}")), &message);
             changed();
             Ok(vec![Block::Text("sent".into())])
         }

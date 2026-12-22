@@ -78,7 +78,7 @@ export type Project = {
   total_sessions: number;
 };
 
-export type SessionState = "idle" | "working" | "waiting" | "ended";
+export type SessionState = "idle" | "working" | "waiting" | "background" | "ended"; // background: turn over, a shell or subagent still runs
 
 export type Session = {
   id: string;
@@ -89,6 +89,8 @@ export type Session = {
   state: SessionState;
   task: string | null;
   last_prompt: string | null;
+  message: string | null; // what the agent asks, or its last message
+  background: string | null; // JSON list of what still runs
   summary: string | null;
   started_at: string;
   last_event_at: string;
@@ -188,7 +190,7 @@ export const api = {
   deleteAttachment: (id: number) => invoke<void>("delete_attachment", { id }),
   readAttachment: (id: number) => invoke<string>("read_attachment", { id }),
   capture: (projectId: number | null, note: string, files: Upload[]) => invoke<number>("capture", { projectId, note, files }),
-  resumeSession: (id: string) => invoke<boolean>("resume_session", { id }), // true = an open tab was focused
+  resumeSession: (id: string) => invoke<"focused" | "opened" | "not_found">("resume_session", { id }),
   launchItem: (id: number) => invoke<void>("launch_item", { id }),
   deleteSession: (id: string) => invoke<void>("delete_session", { id }),
   summarizeSession: (id: string) => invoke<string>("summarize_session", { id }),
@@ -209,6 +211,7 @@ export const api = {
   deleteAiKeySecret: (id: string) => invoke<void>("delete_ai_key_secret", { id }),
   revealAiKey: (id: string) => invoke<string | null>("reveal_ai_key", { id }),
   hasApiKey: () => invoke<boolean>("has_api_key"),
+  saveProjectIcon: (id: number, png: string) => invoke<void>("save_project_icon", { id, png }),
   projectLogo: (id: number) => invoke<string | null>("project_logo", { id }),
   setProjectLogo: (id: number, file: Upload | null) => invoke<void>("set_project_logo", { id, file }),
   integration: () => invoke<Integration>("integration_status"),

@@ -1,15 +1,25 @@
-import { ExternalLink, GitBranch, Play, Sparkles, Trash2 } from "lucide-react";
+import { ExternalLink, GitBranch, Play, Sparkles, Terminal, Trash2 } from "lucide-react";
 import { api, type Session } from "../lib/api";
 import { dateTime, timeAgo } from "../lib/format";
 import { useAction } from "../lib/hooks";
-import { useLang, useT } from "../lib/i18n";
+import { useLang, useT, type Key } from "../lib/i18n";
 import { toast } from "./controls";
 import { ErrorLine, Markdown, Spinner, StateBadge } from "./ui";
+
+/** Show the terminal the agent runs in; a closed session is resumed in a new tab. */
+export async function openTerminal(s: Session, t: (k: Key) => string) {
+  const r = await api.resumeSession(s.id).catch((e) => void toast(String(e), true));
+  if (r === "not_found") toast(t("tabNotFound"), true);
+  if (r === "opened" && s.state !== "ended") toast(t("newTabOpened"));
+}
 
 export function SessionCard({ s, onProject, full }: { s: Session; onProject?: () => void; full?: boolean }) {
   const t = useT();
   const lang = useLang();
   const { busy, error, run } = useAction();
+  const live = s.state !== "ended";
+  const open = () => run(() => openTerminal(s, t));
+  const background: string[] = s.state === "background" && s.background ? JSON.parse(s.background) : [];
   return (
     <article className={`session-card state-${s.state}`}>
       <header>
@@ -22,6 +32,12 @@ export function SessionCard({ s, onProject, full }: { s: Session; onProject?: ()
       </header>
       {s.branch && <div className="muted small row gap"><GitBranch size={12} /> {s.branch}</div>}
       <p className="task">{s.task || (s.last_prompt?.trimStart().startsWith("<") ? null : s.last_prompt) || "—"}</p>
+      {live && s.state !== "working" && s.message && <p className="agent-says">{s.message}</p>}
+      {background.length > 0 && (
+        <ul className="background-tasks" aria-label={t("background")}>
+          {background.map((b, i) => <li key={i} title={b}><Terminal size={12} /> <span>{b}</span></li>)}
+        </ul>
+      )}
       {full && s.summary && <div className="summary"><Markdown text={s.summary} /></div>}
       <footer>
         <span className="muted small" title={dateTime(s.last_event_at, lang)}>{timeAgo(s.last_event_at, lang)}</span>
@@ -36,9 +52,8 @@ export function SessionCard({ s, onProject, full }: { s: Session; onProject?: ()
               </button>
             </>
           )}
-          {/* a live session usually has its tab open: go there instead of starting a second claude */}
-          <button className="btn small" onClick={() => run(async () => { if (!(await api.resumeSession(s.id)) && s.state !== "ended") toast(t("newTabOpened")); })}>
-            {s.state === "ended" ? <><Play size={14} /> {t("resume")}</> : <><ExternalLink size={14} /> {t("openTab")}</>}
+          <button className="btn small" disabled={busy} onClick={open}>
+            {live ? <><ExternalLink size={14} /> {t("openTab")}</> : <><Play size={14} /> {t("resume")}</>}
           </button>
         </div>
       </footer>

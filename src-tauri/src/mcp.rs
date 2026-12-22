@@ -8,7 +8,7 @@ At session start Hubkeep gives you a session_id: call report_task with it when y
 Use get_project_context before planning work, add_item to record bugs/ideas/improvements you notice, \
 set_plan to attach a mini-plan, and update_item to move items to doing, then to review when finished (the developer moves them to done). \
 Before taking a ticket, check list_sessions and claim it with claim_item so other agents leave it alone; \
-log progress with add_comment, and use notify_user only for results or decisions the developer must see. \
+log progress with add_comment, and use notify_user only for results worth keeping in the notification panel. \
 If a project has neither logo nor color yet, set them with set_project_logo.";
 
 fn to_mcp_content(blocks: Vec<tools::Block>) -> Vec<Value> {

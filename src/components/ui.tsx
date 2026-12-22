@@ -1,4 +1,4 @@
-import { CircleDot, Hourglass, Loader2, Moon, X } from "lucide-react";
+import { CircleDot, Hourglass, Loader2, Moon, Terminal, X } from "lucide-react";
 import { ReactNode, useEffect, useState } from "react";
 import { api, type SessionState } from "../lib/api";
 import { useT } from "../lib/i18n";
@@ -31,6 +31,7 @@ export function StateBadge({ state }: { state: SessionState }) {
   const icon = {
     working: <Loader2 size={13} className="spin" />,
     waiting: <Hourglass size={13} />,
+    background: <Terminal size={13} />,
     idle: <Moon size={13} />,
     ended: <CircleDot size={13} />,
   }[state];
@@ -141,6 +142,12 @@ export function projectHue(name: string, color?: string | null): number {
   return Math.round((h * 137.508) % 360);
 }
 
+
+export function initials(name: string): string {
+  const words = name.replace(/([a-z])([A-Z])/g, "$1 $2").split(/[\s_\-.]+/).filter(Boolean);
+  return (words.length > 1 ? words[0][0] + words[1][0] : name[0] ?? "?").toUpperCase();
+}
+
 // logos are read once per file: the path changes whenever the logo does
 const logoCache = new Map<string, Promise<string | null>>();
 
@@ -158,11 +165,9 @@ export function ProjectLogo({ name, size = 44, project }: { name: string; size?:
   }, [key]);
   const box = { width: size, height: size, fontSize: size * 0.38 };
   if (src) return <span className="project-logo has-img" style={box} aria-hidden><img src={src} alt="" /></span>;
-  const words = name.replace(/([a-z])([A-Z])/g, "$1 $2").split(/[\s_\-.]+/).filter(Boolean);
-  const initials = (words.length > 1 ? words[0][0] + words[1][0] : name[0] ?? "?").toUpperCase();
   return (
     <span className="project-logo" style={{ "--h": projectHue(name, project?.color), ...box } as React.CSSProperties} aria-hidden>
-      {initials}
+      {initials(name)}
     </span>
   );
 }

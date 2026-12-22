@@ -6,6 +6,7 @@ import { api, type Dashboard, type Item } from "../lib/api";
 import { eventMeta } from "../lib/events";
 import { timeAgo } from "../lib/format";
 import { Popover } from "./controls";
+import { openTerminal } from "./Sessions";
 import { useLang, useT } from "../lib/i18n";
 
 export type Page = { name: "dashboard" | "projects" | "project" | "inbox" | "assistant" | "recaps" | "settings"; projectId?: number; tab?: string };
@@ -85,7 +86,7 @@ export function Sidebar({ page, go, inboxCount, onCapture }: { page: Page; go: (
   );
 }
 
-const NOTIFY_KINDS = ["agent_message", "waiting", "conflict", "session_end", "summary", "item_added", "captured", "agent_launched"];
+const NOTIFY_KINDS = ["agent_message", "agent_error", "waiting", "conflict", "session_end", "summary", "item_added", "captured", "agent_launched"];
 
 /** Bell panel: agents waiting for the user, latest inbox notes, recent notable events. */
 function Notifications({ anchor, dash, go, onClose }: { anchor: HTMLElement; dash: Dashboard | null; go: (p: Page) => void; onClose: () => void }) {
@@ -114,9 +115,9 @@ function Notifications({ anchor, dash, go, onClose }: { anchor: HTMLElement; das
           <section>
             <h4>{t("waitingForYou")}</h4>
             {waiting.map((s) => (
-              <button key={s.id} className="notif-row tone-warn" onClick={() => go({ name: "project", projectId: s.project_id })}>
+              <button key={s.id} className="notif-row tone-warn" onClick={() => { onClose(); openTerminal(s, t); }}>
                 <span className="feed-ico"><Hourglass size={13} /></span>
-                <span className="notif-text"><b>{s.project_name}</b><span className="clamp">{s.task || s.last_prompt || "—"}</span></span>
+                <span className="notif-text"><b>{s.project_name}</b><span className="clamp">{s.message || s.task || s.last_prompt || "—"}</span></span>
                 <time>{timeAgo(s.last_event_at, lang)}</time>
               </button>
             ))}

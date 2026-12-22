@@ -1,8 +1,20 @@
-//! Small Windows automations (snipping tool, key presses, Windows Terminal tabs), run through
-//! PowerShell so no native dependency is needed. Each call takes a few hundred milliseconds.
+//! Small Windows automations. The snipping tool and key presses go through PowerShell (a few hundred
+//! milliseconds per call); the Windows Terminal tabs use the Windows API, a click must feel instant.
 use base64::Engine;
 use std::os::windows::process::CommandExt;
 use std::process::Command;
+use windows::core::w;
+use windows::Win32::Foundation::HWND;
+use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
+use windows::Win32::System::Variant::VARIANT;
+use windows::Win32::UI::Accessibility::{
+    CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationSelectionItemPattern, TreeScope_Descendants, UIA_ControlTypePropertyId, UIA_SelectionItemPatternId,
+    UIA_TabItemControlTypeId,
+};
+use windows::Win32::UI::Input::KeyboardAndMouse::{SendInput, INPUT, INPUT_MOUSE};
+use windows::Win32::UI::WindowsAndMessaging::{
+    FindWindowExW, GetClassNameW, GetForegroundWindow, GetWindowTextW, IsIconic, SetForegroundWindow, ShowWindow, SW_RESTORE,
+};
 
 fn powershell(script: &str, sta: bool) -> anyhow::Result<bool> {
     // -EncodedCommand takes UTF-16LE base64: no quoting problem whatever the script contains
@@ -107,51 +119,109 @@ foreach ($v in $vks) {{ [HK.Keys]::keybd_event($v, 0, 2, [UIntPtr]::Zero) }}"#
     Ok(())
 }
 
-/// Bring the Windows Terminal tab matching one of `patterns` to the front. "s:x" = title contains x;
-/// "w:x" = title is x or ends with the path segment x. Patterns are tried in order; one counts only
-/// if exactly one tab matches it, so we never guess.
-pub fn focus_terminal_tab(patterns: &[String]) -> anyhow::Result<bool> {
-    let patterns: Vec<String> = patterns
-        .iter()
-        .map(|p| p.chars().filter(|c| !"[]*?`".contains(*c)).collect::<String>())
-        .filter(|p| p.len() >= 5 && (p.starts_with("s:") || p.starts_with("w:")))
-        .collect();
-    if patterns.is_empty() {
-        return Ok(false);
+struct Tab {
+    hwnd: HWND,
+    name: String,
+    item: Option<IUIAutomationElement>, // None: the window hides its tab row, its title is the only tab's
+}
+
+fn window_title(hwnd: HWND) -> String {
+    let mut buf = [0u16; 1024];
+    let n = unsafe { GetWindowTextW(hwnd, &mut buf) };
+    String::from_utf16_lossy(&buf[..n.max(0) as usize])
+}
+
+const TERMINAL_CLASS: windows::core::PCWSTR = w!("CASCADIA_HOSTING_WINDOW_CLASS");
+
+/// Every tab of every Windows Terminal window, in a stable order.
+fn tabs() -> anyhow::Result<Vec<Tab>> {
+    let mut out = vec![];
+    // SAFETY: plain COM and window calls; the handles come from Windows and a closed window only makes them fail
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED); // already initialized on this thread is fine
+        let uia: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)?;
+        let is_tab = uia.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(UIA_TabItemControlTypeId.0))?;
+        let mut windows = vec![];
+        let mut prev = None;
+        while let Ok(h) = FindWindowExW(None, prev, TERMINAL_CLASS, None) {
+            windows.push(h);
+            prev = Some(h);
+        }
+        windows.sort_by_key(|h| h.0 as usize); // the search follows the Z order, which changes with the focus
+        for hwnd in windows {
+            let Ok(items) = uia.ElementFromHandle(hwnd).and_then(|w| w.FindAll(TreeScope_Descendants, &is_tab)) else { continue };
+            let n = items.Length()?;
+            if n == 0 {
+                out.push(Tab { hwnd, name: window_title(hwnd), item: None });
+            }
+            for i in 0..n {
+                let item = items.GetElement(i)?;
+                out.push(Tab { hwnd, name: item.CurrentName()?.to_string(), item: Some(item) });
+            }
+        }
     }
-    let list = patterns.iter().map(|p| ps_str(p)).collect::<Vec<_>>().join(",");
-    let script = format!(
-        r#"Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-Add-Type -Namespace HK -Name Win -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h); [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c); [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);'
-$A = [Windows.Automation.AutomationElement]
-$wins = $A::RootElement.FindAll([Windows.Automation.TreeScope]::Children, (New-Object Windows.Automation.PropertyCondition($A::ClassNameProperty, 'CASCADIA_HOSTING_WINDOW_CLASS')))
-$tabCond = New-Object Windows.Automation.PropertyCondition($A::ControlTypeProperty, [Windows.Automation.ControlType]::TabItem)
-$tabs = New-Object System.Collections.ArrayList
-foreach ($w in $wins) {{ foreach ($t in $w.FindAll([Windows.Automation.TreeScope]::Descendants, $tabCond)) {{ [void]$tabs.Add(@{{ w = $w; t = $t }}) }} }}
-function Hit($name, $p) {{
-  $q = $p.Substring(2); $n = $name.Trim().TrimEnd('/', '\')
-  if ($p.StartsWith('s:')) {{ return $n -like "*$q*" }}
-  return ($n -eq $q) -or $n.EndsWith("/$q") -or $n.EndsWith("\$q")
-}}
-function Front($w) {{
-  $h = [IntPtr]$w.Current.NativeWindowHandle
-  if ([HK.Win]::IsIconic($h)) {{ [void][HK.Win]::ShowWindow($h, 9) }}
-  [void][HK.Win]::SetForegroundWindow($h)
-}}
-foreach ($p in @({list})) {{
-  $m = @($tabs | Where-Object {{ Hit $_.t.Current.Name $p }})
-  if ($m.Count -eq 1) {{
-    $m[0].t.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
-    Front $m[0].w
-    exit 0
-  }}
-  # a window with a single tab hides its tab row: its title is then the only place the tab title shows
-  $ws = @($wins | Where-Object {{ Hit $_.Current.Name $p }})
-  if ($m.Count -eq 0 -and $ws.Count -eq 1) {{ Front $ws[0]; exit 0 }}
-}}
-exit 1"#
-    );
-    powershell(&script, false)
+    Ok(out)
+}
+
+pub fn tab_names() -> anyhow::Result<Vec<String>> {
+    Ok(tabs()?.into_iter().map(|t| t.name).collect())
+}
+
+/// Does a tab title match a pattern? "=:x" = the title is x, whatever status symbol Claude Code puts before it;
+/// "s:x" = it contains x; "w:x" = it is x or a path ending with the segment x.
+pub fn matches(title: &str, pattern: &str) -> bool {
+    let bare = |s: &str| s.trim_start_matches(|c: char| !c.is_alphanumeric()).trim_end().to_string();
+    let title = title.trim().trim_end_matches(['/', '\\']);
+    match pattern.split_at_checked(2) {
+        Some((_, "")) | None => false,
+        Some(("=:", x)) => !bare(x).is_empty() && bare(title) == bare(x),
+        Some(("s:", x)) => title.contains(x),
+        Some(("w:", x)) => title == x || title.ends_with(&format!("/{x}")) || title.ends_with(&format!("\\{x}")),
+        _ => false,
+    }
+}
+
+/// The tab to show: patterns are tried in order, and one counts only if exactly one tab matches, so we never guess.
+fn pick(names: &[&str], patterns: &[String]) -> Option<usize> {
+    patterns.iter().find_map(|p| {
+        let mut hits = names.iter().enumerate().filter(|(_, n)| matches(n, p));
+        let first = hits.next()?.0;
+        hits.next().is_none().then_some(first)
+    })
+}
+
+/// Bring the Windows Terminal tab matching one of `patterns` (see `matches`) to the front.
+pub fn focus_tab(patterns: &[String]) -> anyhow::Result<bool> {
+    let tabs = tabs()?;
+    let Some(i) = pick(&tabs.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), patterns) else { return Ok(false) };
+    let tab = &tabs[i];
+    // SAFETY: same as in `tabs`
+    unsafe {
+        if let Some(item) = &tab.item {
+            item.GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId)?.Select()?;
+        }
+        if IsIconic(tab.hwnd).as_bool() {
+            let _ = ShowWindow(tab.hwnd, SW_RESTORE);
+        }
+        let _ = SetForegroundWindow(tab.hwnd);
+        if GetForegroundWindow() != tab.hwnd {
+            // Windows refuses a process that did not get the last input: an empty mouse event counts as one
+            SendInput(&[INPUT { r#type: INPUT_MOUSE, ..Default::default() }], std::mem::size_of::<INPUT>() as i32);
+            let _ = SetForegroundWindow(tab.hwnd);
+        }
+    }
+    Ok(true)
+}
+
+/// Title of the active tab when Windows Terminal is the window in use.
+pub fn foreground_terminal_title() -> Option<String> {
+    // SAFETY: reads only
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        let mut class = [0u16; 64];
+        let n = GetClassNameW(hwnd, &mut class);
+        (class[..n.max(0) as usize] == *TERMINAL_CLASS.as_wide()).then(|| window_title(hwnd))
+    }
 }
 
 #[cfg(test)]
@@ -166,5 +236,17 @@ mod tests {
         assert_eq!(vk_codes("Ctrl+Digit1").unwrap(), vec![0x11, b'1']);
         assert!(vk_codes("Ctrl+Nope").is_err());
         assert_eq!(ps_str("it's"), "'it''s'");
+    }
+
+    #[test]
+    fn picks_a_tab_only_without_doubt() {
+        let names = ["◐ Fix the login", "✳ Claude Code", "✳ Claude Code", "App · 8e70e766", "/mnt/e/Dev/Tool/"];
+        let pick = |p: &[&str]| super::pick(&names, &p.iter().map(|p| p.to_string()).collect::<Vec<_>>());
+        assert_eq!(pick(&["=:Fix the login"]), Some(0));
+        assert_eq!(pick(&["=:the login"]), None);
+        assert_eq!(pick(&["=:Claude Code"]), None); // two tabs
+        assert_eq!(pick(&["=:Claude Code", "s:8e70e766"]), Some(3));
+        assert_eq!(pick(&["w:Tool"]), Some(4));
+        assert_eq!(pick(&["w:ool", "=:", "s:"]), None);
     }
 }
