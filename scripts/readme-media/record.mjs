@@ -72,6 +72,11 @@ async function clip(name, fn) {
 }
 async function still(name) { await ev(`document.getElementById('demo-cursor').style.opacity = 0`); await sleep(500); const s = await send("Page.captureScreenshot", { format: "png" }); writeFileSync(`${out}/${name}.png`, Buffer.from(s.result.data, "base64")); await ev(`document.getElementById('demo-cursor').style.opacity = 1`); console.log(name); }
 
+// the app reopens on its last mode and conversation: start from a new conversation, then the hub
+await ev(`document.querySelector('.side-modes button:last-child').click()`); await sleep(600);
+await ev(`document.querySelector('.new-chat').click()`); await sleep(600);
+await ev(`document.querySelector('.side-modes button').click()`); await sleep(600);
+
 // ---------- stills ----------
 for (const t of ["dark", "light"]) {
   await theme(t);
@@ -81,25 +86,36 @@ await theme("dark");
 await nav("Projects"); await still("projects");
 await click(byText(".project-card", "Orbitly"), { pause: 1200 }); await still("project-overview");
 await click(byText(".tabs button", "Backlog"), { pause: 900 });
-await click(`document.querySelector('[aria-label="Board"]')`, { pause: 900 });
-await still("board");
+await still("backlog");
 await click(byText(".tabs button", "Events"), { pause: 1000 }); await still("events");
 
 // ---------- clips ----------
 await nav("Dashboard");
 await clip("tour", async () => {
-  await hover(`[...document.querySelectorAll('.bc-col')].at(-3)`, 900);
+  await hover(`document.querySelectorAll('.tile.metric')[1]`, 900);
   await nav("Projects");
   await hover(byText(".project-card", "Ledgerline"), 600);
   await click(byText(".project-card", "Orbitly"), { pause: 1400 });
   await ev(`document.querySelector('.main').scrollBy({ top: 260, behavior: 'smooth' })`); await sleep(1000);
   await ev(`document.querySelector('.main').scrollTo({ top: 0, behavior: 'smooth' })`); await sleep(700);
   await click(byText(".tabs button", "Backlog"), { pause: 1000 });
-  await click(`document.querySelector('[aria-label="List"]')`, { pause: 700 });
-  await click(byText(".issue-row", "Offline queue"), { pause: 1300 });
+  await click(byText(".group-title", "Offline queue"), { pause: 1300 });
   await ev(`document.querySelector('.modal-body').scrollTo({ top: 1e5, behavior: 'smooth' })`); await sleep(1600);
   await click(`document.querySelector('.modal-head .icon-btn')`, { pause: 700 });
 });
+
+await clip("chat", async () => {
+  await click(byText(".side-modes button", "Chat"), { pause: 1200 });
+  await click(byText(".agent-pick", "Codex"), { pause: 700 });
+  await click(byText(".agent-pick", "Claude"), { pause: 700 });
+  await click(byText(".sidebar button", "Retry failed check-ins"), { pause: 1800 });
+  await ev(`document.querySelector('.convo-scroll').scrollTo({ top: 0, behavior: 'smooth' })`); await sleep(1500);
+  await click(`document.querySelector('.composer-text textarea')`, { pause: 200 });
+  await type("Great. Now open a pull request.", 45);
+  await sleep(900);
+});
+await ev(`document.querySelector('.side-modes button').click()`); await sleep(500);
+await nav("Projects"); await click(byText(".project-card", "Orbitly"), { pause: 1200 }); await click(byText(".tabs button", "Backlog"), { pause: 900 });
 
 await clip("new-ticket", async () => {
   await click(byText("button", "New ticket"), { pause: 900 });
@@ -117,20 +133,33 @@ await clip("new-ticket", async () => {
 await clip("notifications", async () => {
   await click(`document.querySelector('.tb-icon[aria-label="Notifications"]')`, { pause: 2200 });
   await click(`document.querySelector('.tb-icon[aria-label="Notifications"]')`, { pause: 500 });
-  await click(`[...document.querySelectorAll('.tb-icon')].at(-1)`, { pause: 1300 });
-  await click(`[...document.querySelectorAll('.tb-icon')].at(-1)`, { pause: 700 });
+  await click(`document.querySelector('.tb-icon:has(.lucide-sun, .lucide-moon)')`, { pause: 1300 });
+  await click(`document.querySelector('.tb-icon:has(.lucide-sun, .lucide-moon)')`, { pause: 700 });
 });
 
 await clip("assistant", async () => {
-  await click(`document.querySelector('.assistant-fab')`, { pause: 1200 });
-  await click(`document.querySelector('.assistant-window textarea')`, { pause: 200 });
-  await type("What should I work on next in Orbitly?", 40);
-  await sleep(900);
-  await click(`document.querySelector('.assistant-fab, .assistant-window [aria-label="Close"], .assistant-window .icon-btn:last-child')`, { pause: 600 });
+  await nav("Assistant"); await sleep(1300);
+  await click(byText(".page button", "Reminder fires twice"), { pause: 1300 });
+  await ev(`document.querySelector('.modal-body').scrollTo({ top: 420, behavior: 'smooth' })`); await sleep(1800);
+  await ev(`document.querySelector('.modal-body').scrollTo({ top: 1e5, behavior: 'smooth' })`); await sleep(1600);
+  await click(`document.querySelector('.modal-head .icon-btn')`, { pause: 600 });
+});
+
+await clip("customize", async () => {
+  await click(`document.querySelector('.tb-icon[aria-label="Settings"]')`, { pause: 900 });
+  await click(byText(".settings-nav button", "Top bar"), { pause: 1000 });
+  await click(byText(".looks button", "Single bar"), { pause: 1100 });
+  await click(byText(".looks button", "One per agent"), { pause: 800 });
+  await click(byText(".looks button", "Square"), { pause: 900 });
+  await click(byText(".looks button", "Logo, state color"), { pause: 1000 });
+  await click(byText(".settings-nav button", "Dashboard"), { pause: 900 });
+  await click(byText(".looks button", "Blocks"), { pause: 1100 });
+  await click(byText(".looks button", "Filled bubble"), { pause: 900 });
+  await click(`document.querySelector('.modal-head .icon-btn')`, { pause: 700 });
 });
 
 await clip("mcp", async () => {
-  await nav("Settings");
+  await click(`document.querySelector('.tb-icon[aria-label="Settings"]')`, { pause: 900 });
   await click(byText(".settings-nav button", "MCP server"), { pause: 900 });
   await click(`document.querySelector('.copyable button')`, { pause: 1300 });
   await click(`[...document.querySelectorAll('.settings-body input.switch')].find((s) => s.getAttribute('aria-label') === 'claim_item')`, { pause: 800 });

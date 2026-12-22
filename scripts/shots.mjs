@@ -20,6 +20,7 @@ const send = (method, params = {}) => new Promise((r) => { const i = ++id; pendi
 const evalJs = async (expr) => (await send("Runtime.evaluate", { expression: expr, awaitPromise: true, returnByValue: true })).result?.result?.value;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+await evalJs("document.querySelector('.side-modes button').click()"); await sleep(400);
 const n = await evalJs("document.querySelectorAll('.sidebar .nav').length");
 const only = process.env.SHOTS_ONLY; // e.g. "0,3"
 for (const theme of (process.env.SHOTS_THEMES ?? "dark,light").split(",")) {
@@ -42,6 +43,17 @@ for (const theme of (process.env.SHOTS_THEMES ?? "dark,light").split(",")) {
       await evalJs("document.querySelector('.main').scrollTo(0, 0)");
     }
   }
+}
+// Chat mode and the settings, which open from elsewhere than the menu
+if (!only) for (const theme of (process.env.SHOTS_THEMES ?? "dark,light").split(",")) {
+  await evalJs(`document.documentElement.dataset.theme = '${theme}'`);
+  for (const [name, sel] of [["chat", ".side-modes button:last-child"], ["settings", ".tb-icon:has(.lucide-settings)"]]) {
+    await evalJs(`document.querySelector('${sel}').click()`);
+    await sleep(1500);
+    const shot = await send("Page.captureScreenshot", { format: "png" });
+    writeFileSync(join(out, `${theme}-${name}.png`), Buffer.from(shot.result.data, "base64"));
+  }
+  await evalJs("document.querySelector('.modal-head .icon-btn').click(); document.querySelector('.side-modes button').click()");
 }
 const errors = await evalJs("JSON.stringify(window.__errors ?? [])");
 console.log("errors:", errors);
