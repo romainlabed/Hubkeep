@@ -170,6 +170,23 @@ export type Chat = { id: number; project_id: number | null; title: string; creat
 export type ChatMessage = { role: "user" | "assistant"; text: string; tools: string[]; images: number; at: string };
 export type Upload = { name: string; mime: string; data: string };
 
+/** What was used over some time by one project with one model ("" for what has no model: time, turns, sessions). */
+export type UsageRow = {
+  project: number; model: string; cost: number; sub_cost: number; saved: number; unpriced: number; calls: number;
+  input: number; cache_write: number; cache_read: number; output: number; thinking: number; tokens: number;
+  work_ms: number; turns: number; sessions: number;
+};
+
+export type Stats = {
+  days: (UsageRow & { day: string })[]; // whole history, every project
+  // the rest: only the range and the project asked for
+  hours: (UsageRow & { weekday: number; hour: number })[]; // weekday 0 = Sunday
+  projects: { id: number; name: string; color: string | null; logo_path: string | null }[];
+  tools: { tool: string; uses: number }[];
+  sessions: (Session & { cost: number; tokens: number; work_ms: number })[];
+  events: { prompts: number; waits: number };
+};
+
 export type Dashboard = {
   sessions: Session[];
   recent: Session[];
@@ -199,6 +216,7 @@ export const api = {
   mcpTools: () => invoke<{ name: string; description: string }[]>("mcp_tools"),
   defaultSettings: () => invoke<Settings>("default_settings"),
   saveSettings: (settings: Settings) => invoke<string[]>("save_settings", { settings }),
+  stats: (from: string, to: string, project: number | null) => invoke<Stats>("stats", { from, to, project }),
   dashboard: () => invoke<Dashboard>("dashboard"),
   listProjects: () => invoke<Project[]>("list_projects"),
   projectReadme: (id: number) => invoke<string | null>("project_readme", { id }),

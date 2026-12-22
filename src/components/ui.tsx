@@ -142,6 +142,8 @@ export function projectHue(name: string, color?: string | null): number {
   return Math.round((h * 137.508) % 360);
 }
 
+/** The project's color in charts: the first one of its logo tile. */
+export const projectColor = (name: string, color?: string | null) => `hsl(${projectHue(name, color)} 78% 60%)`;
 
 export function initials(name: string): string {
   const words = name.replace(/([a-z])([A-Z])/g, "$1 $2").split(/[\s_\-.]+/).filter(Boolean);

@@ -104,6 +104,12 @@ pub fn dashboard(state: State<Shared>) -> R<Value> {
     Ok(json!({"sessions": sessions, "recent": recent, "events": events, "stats": stats, "recap": recap, "daily": daily, "backlog": backlog, "top": top, "server_error": *state.server_error.read().unwrap()}))
 }
 
+/// `from` and `to`: local days, both included.
+#[tauri::command]
+pub fn stats(state: State<Shared>, from: String, to: String, project: Option<i64>) -> R<Value> {
+    usage::stats(&state.db.lock().unwrap(), &from, &to, project).map_err(e)
+}
+
 #[tauri::command]
 pub fn list_projects(state: State<Shared>) -> R<Vec<Value>> {
     let rows = {

@@ -271,6 +271,7 @@ pub fn run() {
             commands::project_image,
             commands::save_settings,
             commands::dashboard,
+            commands::stats,
             commands::list_projects,
             commands::get_project,
             commands::create_project,

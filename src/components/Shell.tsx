@@ -1,6 +1,6 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getVersion } from "@tauri-apps/api/app";
-import { Bell, BellOff, Bot, Hourglass, FolderKanban, Inbox, LayoutDashboard, Minus, Moon, NotebookText, Plus, Settings, Square, Sun, X } from "lucide-react";
+import { BarChart3, Bell, BellOff, Bot, Hourglass, FolderKanban, Inbox, LayoutDashboard, Minus, Moon, NotebookText, Plus, Settings, Square, Sun, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, type Dashboard, type Item } from "../lib/api";
 import { eventMeta } from "../lib/events";
@@ -9,7 +9,7 @@ import { Popover } from "./controls";
 import { openTerminal } from "./Sessions";
 import { useLang, useT } from "../lib/i18n";
 
-export type Page = { name: "dashboard" | "projects" | "project" | "inbox" | "assistant" | "recaps" | "settings"; projectId?: number; tab?: string };
+export type Page = { name: "dashboard" | "stats" | "projects" | "project" | "inbox" | "assistant" | "recaps" | "settings"; projectId?: number; tab?: string };
 
 export function TitleBar({ dash, theme, onTheme, go }: { dash: Dashboard | null; theme: "light" | "dark"; onTheme: () => void; go: (p: Page) => void }) {
   const t = useT();
@@ -60,6 +60,7 @@ export function Sidebar({ page, go, inboxCount, onCapture }: { page: Page; go: (
   }, []);
   const nav: [Page["name"], ReactNode, string, number?][] = [
     ["dashboard", <LayoutDashboard size={18} />, t("dashboard")],
+    ["stats", <BarChart3 size={18} />, t("stats")],
     ["projects", <FolderKanban size={18} />, t("projects")],
     ["inbox", <Inbox size={18} />, t("inbox"), inboxCount],
     ["assistant", <Bot size={18} />, t("assistant")],
