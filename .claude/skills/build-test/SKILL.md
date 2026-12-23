@@ -52,6 +52,10 @@ Si `/health` ne répond pas alors que la fenêtre est ouverte, lire l'erreur sto
 - Le glisser-déposer HTML5 (`draggable`/`onDrop`) exige `"dragDropEnabled": false` sur la fenêtre (`tauri.conf.json`), sinon Tauri le garde pour lui sous Windows. Une zone ne prend que son type (`text/item`, `Files`) ; la garde de `main.tsx` refuse les fichiers et liens lâchés ailleurs.
 - Par CDP : `Input.setInterceptDrags`, souris jusqu'à `Input.dragIntercepted`, puis `Input.dispatchDragEvent`. Cela ne prouve pas le glisser à la vraie souris. Un fichier lâché ainsi n'est **jamais** ouvert par la fenêtre, même sans garde : vérifier `defaultPrevented` d'un `DragEvent` fabriqué, pas l'URL.
 
+## Mises à jour
+
+Ne jamais cliquer « Installer » sur une instance de test (l'installeur écraserait l'app de l'utilisateur). Simuler une ancienne version avec `--config <fichier contenant {"version":"0.0.1"}>` au build ; hors ligne : `HTTPS_PROXY=http://127.0.0.1:9` au lancement.
+
 ## Tester les tools MCP de bout en bout
 
 1. Instance de test fermée, écrire dans `%TEMP%\hubkeep-test\settings.json` : `port` libre (40822 a marché), `mcp_enabled: true`. Sans la clé `mcp_disabled_tools`, la valeur par défaut s'applique (`delete_item` désactivé).
