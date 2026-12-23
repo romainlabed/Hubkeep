@@ -484,7 +484,6 @@ const D = {
   wZoomOut: ["Zoom out", "Dézoomer"],
   wZoom100: ["Back to 100 %", "Revenir à 100 %"],
   wFit: ["Show everything", "Tout voir"],
-  wTerminalZoom: ["Click to use this terminal at 100 %", "Clique pour utiliser ce terminal à 100 %"],
   wTerminalOver: ["This terminal has ended.", "Ce terminal est terminé."],
   wRestart: ["Start again", "Relancer"],
   restore: ["Restore", "Restaurer"],

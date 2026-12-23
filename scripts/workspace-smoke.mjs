@@ -158,6 +158,19 @@ try {
   await sleep(400);
   await open();
   expect("it is still there after leaving the page", await until("the screen", () => evaluate(`document.querySelector(".xterm-rows")?.textContent.includes("é42")`)).catch(() => false));
+
+  // the mouse selects what it points at in a zoomed terminal
+  const zoomNow = () => evaluate(`new DOMMatrix(getComputedStyle(document.querySelector(".canvas-world")).transform).a`);
+  if (Math.abs((await zoomNow()) - 1) < 0.01) { await evaluate(`document.querySelectorAll(".canvas-zoom .icon-btn")[2].click()`); await sleep(500); }
+  const line = await evaluate(`(() => { const row = [...document.querySelectorAll(".xterm-rows > div")].find((d) => d.textContent.startsWith("é42")) ?? [...document.querySelectorAll(".xterm-rows > div")].find((d) => d.textContent.includes("é42")), r = row.getBoundingClientRect(); return { left: r.x, y: r.y + r.height / 2, cell: r.width / 90 }; })()`);
+  const [from, to] = [line.left + 1.1 * line.cell, line.left + 30 * line.cell];
+  await mouse("mousePressed", from, line.y);
+  for (let i = 1; i <= 5; i++) await mouse("mouseMoved", from + ((to - from) * i) / 5, line.y);
+  await mouse("mouseReleased", to, line.y);
+  await sleep(300);
+  const sel = await evaluate(`[...document.querySelectorAll(".xterm-selection > div")].map((d) => d.getBoundingClientRect()).filter((r) => r.height > 0).map((r) => ({ left: r.left, right: r.right }))`);
+  expect("a selection follows the pointer when zoomed", Math.abs((await zoomNow()) - 1) > 0.01 && sel.length === 1 && Math.abs(sel[0].left - from) < line.cell && Math.abs(sel[0].right - to) < line.cell, JSON.stringify({ line, from, to, sel }));
+  expect("nothing covers a zoomed terminal", await evaluate(`!document.querySelector(".terminal-cover")`));
   await invoke("delete_module", { id: term });
 
   // template

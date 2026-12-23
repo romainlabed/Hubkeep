@@ -160,7 +160,7 @@ export function WorkspacePage({ project, page, go, settings, tabs }: { project: 
               ),
             };
           }}
-          body={(m, zoomed) => <ModuleBody m={m} project={project} settings={settings} agents={agents} zoomed={zoomed} go={go} set={(c) => update(m.id, c)} onInfo={onInfo} onFocus={focus} />}
+          body={(m) => <ModuleBody m={m} project={project} settings={settings} agents={agents} go={go} set={(c) => update(m.id, c)} onInfo={onInfo} />}
           empty={<><LayoutTemplate size={30} /><p>{t("wEmpty")}</p></>}
           picked={(ids, clear) => (
             <>
