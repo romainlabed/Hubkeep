@@ -97,6 +97,11 @@ Depuis le chat (`/mcp` et `/skills`, `components/slashTools.tsx`, vérifié le 2
 
 Avant d'ajouter une classe CSS, chercher son nom dans `styles.css` : `.pick` et `.count` existaient déjà et la nouvelle règle modifiait d'autres écrans.
 
+## Supprimer un projet
+
+- La suppression efface tout et mémorise le chemin (`removed_projects`) : hooks et import l'ignorent jusqu'à un ajout explicite (« Nouveau projet », `register_project`). La tester sur une instance isolée seulement, avec un dépôt Git jetable contenant `.claude/settings.json` = `{"disableAllHooks": true}`.
+- Vérifier que les processus sont arrêtés avec un motif ancré (`pgrep -f '^sleep 543$'`) : sans ancre, `pgrep` lancé par `execSync` trouve son propre shell (faux « encore en cours » et faux « démarré »).
+
 ## Tester le Chat (Claude, Codex, Antigravity) en vrai
 
 1. Instance isolée (port 51234, `HUBKEEP_DATA_DIR` neuf, `--remote-debugging-port=9226`), avec dans `projects` un projet dont le dossier est un petit dépôt git jetable dans WSL.

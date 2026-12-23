@@ -120,6 +120,8 @@ CREATE TABLE IF NOT EXISTS assistant_runs (
   ended_at TEXT
 );
 CREATE INDEX IF NOT EXISTS assistant_runs_item ON assistant_runs(item_id);
+-- deleted by the developer: hooks and the import must not bring them back
+CREATE TABLE IF NOT EXISTS removed_projects (path TEXT PRIMARY KEY, at TEXT NOT NULL);
 "#;
 
 pub fn open(path: &std::path::Path) -> anyhow::Result<Connection> {
@@ -200,6 +202,27 @@ pub fn ensure_project(conn: &Connection, path: &str, name: &str) -> anyhow::Resu
     Ok(conn.last_insert_rowid())
 }
 
+/// Erase a project and everything about it, and remember its path. Its folder is not touched.
+pub fn remove_project(conn: &Connection, id: i64) -> anyhow::Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    tx.execute("INSERT OR REPLACE INTO removed_projects (path, at) SELECT path, ?1 FROM projects WHERE id = ?2", (now(), id))?;
+    tx.execute("DELETE FROM events WHERE project_id = ?1", [id])?;
+    // ids are used again: these links must not go to the next project
+    tx.execute("DELETE FROM skill_copies WHERE source = ?1 OR target = ?1", [id.to_string()])?;
+    tx.execute("DELETE FROM projects WHERE id = ?1", [id])?;
+    Ok(tx.commit()?)
+}
+
+pub fn is_removed(conn: &Connection, path: &str) -> bool {
+    conn.query_row("SELECT 1 FROM removed_projects WHERE path = ?1", [path], |_| Ok(())).is_ok()
+}
+
+/// The developer adds the path again.
+pub fn restore_path(conn: &Connection, path: &str) -> anyhow::Result<()> {
+    conn.execute("DELETE FROM removed_projects WHERE path = ?1", [path])?;
+    Ok(())
+}
+
 /// Resolve a project reference from a tool call: numeric id or case-insensitive name.
 pub fn find_project(conn: &Connection, reference: &Value) -> anyhow::Result<i64> {
     let found: Option<i64> = match reference {
@@ -244,6 +267,25 @@ mod tests {
         assert!(find_project(&c, &json!(999)).is_err());
         let rows = query(&c, "SELECT name, id FROM projects", &[]).unwrap();
         assert_eq!(rows[0]["name"], "App");
+    }
+
+    #[test]
+    fn a_removed_project_is_erased_and_remembered() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch("PRAGMA foreign_keys=ON").unwrap();
+        migrate(&c).unwrap();
+        let p = ensure_project(&c, "/p/App", "App").unwrap();
+        c.execute("INSERT INTO items (project_id, kind, title, created_at, updated_at) VALUES (?1,'bug','x','t','t')", [p]).unwrap();
+        c.execute("INSERT INTO sessions (id, project_id, cwd, state, started_at, last_event_at) VALUES ('a',?1,'/p/App','ended','t','t')", [p]).unwrap();
+        c.execute("INSERT INTO conversations (project_id, agent, title, cwd, mode, created_at, updated_at) VALUES (?1,'claude','t','/p/App','ask','t','t')", [p]).unwrap();
+        c.execute("INSERT INTO events (project_id, kind, at) VALUES (?1,'task','t')", [p]).unwrap();
+        remove_project(&c, p).unwrap();
+        for table in ["projects", "items", "sessions", "conversations", "events"] {
+            assert!(query(&c, &format!("SELECT * FROM {table}"), &[]).unwrap().is_empty(), "{table}");
+        }
+        assert!(is_removed(&c, "/p/App"));
+        restore_path(&c, "/p/App").unwrap();
+        assert!(!is_removed(&c, "/p/App"));
     }
 
     #[test]

@@ -156,6 +156,18 @@ fn waiting(state: &Shared, ctx: &Ctx, why: Why, text: &str) -> anyhow::Result<()
     Ok(())
 }
 
+/// The developer deleted this project: its agents are not followed any more.
+#[derive(Debug)]
+struct Removed;
+
+impl std::fmt::Display for Removed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("removed project")
+    }
+}
+
+impl std::error::Error for Removed {}
+
 /// Create or refresh the session row. Used by SessionStart, and lazily by any event
 /// for sessions that began before Hubkeep was running.
 fn ensure_session(state: &AppState, ev: &Value, sid: &str, fresh: bool) -> anyhow::Result<Ctx> {
@@ -170,6 +182,10 @@ fn ensure_session(state: &AppState, ev: &Value, sid: &str, fresh: bool) -> anyho
         .ok();
     if let (Some((project, project_name)), false) = (&exists, fresh) {
         return Ok(Ctx { sid: sid.into(), project: *project, project_name: project_name.clone() });
+    }
+    // under the same lock as the creation: an agent being stopped may speak while its project is deleted
+    if db::is_removed(&conn, &path) {
+        return Err(Removed.into());
     }
     let project = db::ensure_project(&conn, &path, &name)?;
     let project_name: String = conn.query_row("SELECT name FROM projects WHERE id = ?1", [project], |r| r.get(0))?;
@@ -207,6 +223,13 @@ fn ensure_session(state: &AppState, ev: &Value, sid: &str, fresh: bool) -> anyho
 
 /// Handle one hook event. Returns text that Claude Code adds to the agent's context (SessionStart only).
 pub fn handle(state: &Shared, ev: &Value) -> anyhow::Result<String> {
+    match record(state, ev) {
+        Err(e) if e.is::<Removed>() => Ok(String::new()),
+        done => done,
+    }
+}
+
+fn record(state: &Shared, ev: &Value) -> anyhow::Result<String> {
     let event = ev["hook_event_name"].as_str().unwrap_or("");
     let sid = ev["session_id"].as_str().unwrap_or("");
     anyhow::ensure!(paths::safe_session_id(sid), "invalid session_id");
