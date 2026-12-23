@@ -5,6 +5,15 @@ description: Publier une version de Hubkeep (installeurs signés, release GitHub
 
 # Publier une version de Hubkeep
 
+## Avant la release : la branche `integration`
+
+Voulu par l'utilisateur (2026-12-23) : il teste toutes les features ensemble avant qu'elles aillent sur `main`.
+
+- Les PR des tickets visent `integration` (`gh pr create --base integration --assignee @me`), fusionnées par l'agent quand les tests et la CI sont verts.
+- `integration` → `main`, puis la release : seulement après sa validation explicite. Une seule release à la fin du plan, pas une par vague.
+- Plusieurs lots prêts en même temps : fusionner chaque branche dans la suivante en local, ouvrir toutes les PR (la CI tourne en parallèle), tester la dernière branche, puis fusionner les PR dans l'ordre. `git diff origin/integration <dernière branche>` doit être vide.
+- `workspace-smoke.mjs` sur d'autres ports : remplacer 9226 **et** 51234 dans une copie, sinon le contrôle d'isolation du réseau vise la mauvaise instance.
+
 ## Étapes
 
 1. Monter la version dans `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` et `package.json`. Proposer le commit (`Chore: Bump version to X.Y.Z`), attendre l'accord, pousser.

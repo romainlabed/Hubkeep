@@ -25,6 +25,7 @@ Le projet est côté Windows (`E:\ProjectDev\Hubkeep`). Depuis WSL, tout se lanc
 
 ## Pièges
 
+- Lancer l'instance de test par un `.ps1` depuis WSL avec `(timeout 60 powershell.exe … -File start.ps1 >/dev/null 2>&1 &)` et lui faire écrire le PID dans un fichier : au premier plan, la commande reste accrochée tant que l'app tourne.
 - zsh ne découpe pas une variable non quotée : `J='-H Content-Type:...'; curl $J` envoie un seul argument et le serveur répond 415. Écrire les en-têtes en clair (fonction `p` ci-dessus).
 - Hooks : l'app les installe seule au démarrage (réglage `hooks_enabled`, vrai par défaut) et les retire quand on décoche. `integration::sync_hooks` ne fait **rien** quand `HUBKEEP_DATA_DIR` est défini : une instance de test ne touche jamais le vrai `~/.claude/settings.json`. Ne pas lancer une instance de test sans `HUBKEEP_DATA_DIR`. La fusion est couverte par `integration::tests`.
 - Port de l'instance de test : 47899 et 47913 sont **aussi** dans la plage bloquée (erreur 10048, cf. plus bas). Prendre **51234** (vérifié libre le 2026-12-15) ou tester le port avec `TcpListener` avant.
@@ -46,6 +47,15 @@ Rebuild de debug (étape 3), puis lancement avec le vrai profil (données dans `
 Vérifier ensuite `curl -s http://127.0.0.1:<port>/health` (répond `hubkeep`). Le port est dans `%APPDATA%\fr.romainlabed.hubkeep\settings.json` (passé de 47821 à **40821** le 2026-12-09, voir ci-dessous). Le build de debug met ~10 s à ouvrir son serveur : attendre avec `powershell.exe -NoProfile -Command "Start-Sleep 6"` (le `sleep` en premier plan est bloqué dans Claude Code) avant de conclure qu'il ne répond pas.
 
 Si `/health` ne répond pas alors que la fenêtre est ouverte, lire l'erreur stockée par l'app : relancer avec `$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--remote-debugging-port=9224'` puis évaluer via CDP (comme `scripts/shots.mjs`) `window.__TAURI_INTERNALS__.invoke('integration_status')` → champ `server_error`. Avec le WSL en `networkingMode=mirrored`, Windows bloque une plage de ports invisible dans `netstat`/`Get-NetTCPConnection`/`excludedportrange` (observé : ~45000–48715, dont 47821 → `os error 10048`). Tester un port avec `[System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback,<port>).Start()` en PowerShell, en choisir un libre, l'écrire dans `settings.json` app fermée, puis relancer. Le hook installé dans `~/.claude/settings.json` contient le port : le réinstaller depuis l'app après un changement. Si une version installée tourne déjà, l'instance unique ramène sa fenêtre au lieu de lancer le debug : la fermer depuis la zone de notification (Quit) d'abord. L'utilisateur ferme lui-même l'app (la croix la range dans la zone de notification).
+
+## Glisser-déposer
+
+- Le glisser-déposer HTML5 (`draggable`/`onDrop`) exige `"dragDropEnabled": false` sur la fenêtre (`tauri.conf.json`), sinon Tauri le garde pour lui sous Windows. Une zone ne prend que son type (`text/item`, `Files`) ; la garde de `main.tsx` refuse les fichiers et liens lâchés ailleurs.
+- Par CDP : `Input.setInterceptDrags`, souris jusqu'à `Input.dragIntercepted`, puis `Input.dispatchDragEvent`. Cela ne prouve pas le glisser à la vraie souris. Un fichier lâché ainsi n'est **jamais** ouvert par la fenêtre, même sans garde : vérifier `defaultPrevented` d'un `DragEvent` fabriqué, pas l'URL.
+
+## Mises à jour
+
+Ne jamais cliquer « Installer » sur une instance de test (l'installeur écraserait l'app de l'utilisateur). Simuler une ancienne version avec `--config <fichier contenant {"version":"0.0.1"}>` au build ; hors ligne : `HTTPS_PROXY=http://127.0.0.1:9` au lancement.
 
 ## Tester les tools MCP de bout en bout
 
@@ -87,6 +97,11 @@ Depuis le chat (`/mcp` et `/skills`, `components/slashTools.tsx`, vérifié le 2
 
 Avant d'ajouter une classe CSS, chercher son nom dans `styles.css` : `.pick` et `.count` existaient déjà et la nouvelle règle modifiait d'autres écrans.
 
+## Supprimer un projet
+
+- La suppression efface tout et mémorise le chemin (`removed_projects`) : hooks et import l'ignorent jusqu'à un ajout explicite (« Nouveau projet », `register_project`). La tester sur une instance isolée seulement, avec un dépôt Git jetable contenant `.claude/settings.json` = `{"disableAllHooks": true}`.
+- Vérifier que les processus sont arrêtés avec un motif ancré (`pgrep -f '^sleep 543$'`) : sans ancre, `pgrep` lancé par `execSync` trouve son propre shell (faux « encore en cours » et faux « démarré »).
+
 ## Tester le Chat (Claude, Codex, Antigravity) en vrai
 
 1. Instance isolée (port 51234, `HUBKEEP_DATA_DIR` neuf, `--remote-debugging-port=9226`), avec dans `projects` un projet dont le dossier est un petit dépôt git jetable dans WSL.
@@ -112,10 +127,15 @@ Architecture : `agents.rs` ne fait que traduire (testable avec des messages enre
 - De bout en bout, sur l'instance isolée lancée avec `--remote-debugging-port=9226`, port 51234, et un petit dépôt Git jetable enregistré comme projet : copier `scripts/workspace-smoke.mjs` dans `%TEMP%`, puis `node.exe workspace-smoke.mjs <id projet> none` (~20 s : glisser, isolation d'un module HTML, terminal, templates) ou `… <id projet> claude,codex,antigravity` (~20 s de plus par agent, modèles économiques, sur les abonnements de l'utilisateur).
 - L'app Hubkeep de l'utilisateur, si elle tourne, enregistre le dépôt jetable comme projet à cause des hooks de Claude : lui dire lequel supprimer.
 - Ne jamais lancer le test pendant qu'une compilation a échoué : il tournerait sur l'ancien binaire.
+- Plusieurs agents partagent `/tmp` : jamais de script sous un nom générique (`/tmp/hk-edit.py`). Un agent a exécuté le script d'un autre, qui a modifié le mauvais worktree (2026-12-23). Utiliser le scratchpad de sa session ou `mktemp`, et des chemins absolus dans les scripts d'édition.
+- Souris dans les terminaux zoomés (`TerminalView.tsx`, `unzoom`) : le test ci-dessus vérifie une sélection dézoomée. Pièges d'un test CDP : xterm ajoute à une sélection d'une ligne un bloc `.xterm-selection > div` de hauteur nulle ; ne pas lire le presse-papiers (`navigator.clipboard.readText` bloque), remplacer `writeText` dans la page ; `printf '\e[?1000h\e[?1006h'; cat -v` montre la cellule reçue par une application qui capte la souris.
+- Agent dans un terminal sur un dossier jetable : la demande de confiance de Claude Code propose « No » par défaut (flèche bas puis Entrée).
 
 Pièges vérifiés :
+- Bilan de l'orchestrateur (`workspace::report`, vérifié le 2026-12-23) : demander à l'orchestrateur (`haiku`) deux `start_agent` avec `sleep 5` et `sleep 60`, instance en `"chat_mode":"bypass"` (sinon l'agent attend une autorisation, et un agent qui attend n'a pas fini). Une seule entrée `data.auto` après le second ; aucune après `stop_orchestrator`, `delete_project` ou `quit_app` puis relance.
 - **ConPTY demande la position du curseur (`ESC[6n`) et attend la réponse** avant de lancer le programme : `pty.rs` répond lui-même, sinon un terminal ouvert sans page affichée reste vide.
 - **Tauri injecte son pont (`__TAURI_INTERNALS__`, `ipc`) dans toutes les iframes**, même sandboxées. L'isolation d'un module HTML tient à la CSP de son document (`default-src 'none'`) et au `frame-src 'none'` d'`index.html` (sinon il ferait sortir des données en changeant d'adresse) : ne retirer ni l'un ni l'autre.
 - Antigravity présente un outil MCP comme une commande (`call_mcp_tool`, avec `ServerName`/`ToolName`) : `agents.rs` le renomme `mcp__<serveur>__<outil>`.
 - Deux instances sur le même port : la seconde démarre quand même, mais son orchestrateur n'aurait pas ses outils (il refuse maintenant de démarrer). Donner un port à chacune et vérifier `/health` ; dans `settings.json`, modifier le JSON avec un vrai parseur, l'app le réécrit avec des espaces.
+- Module « Questions » (vérifié le 2026-12-23) : demander à l'orchestrateur (`start_orchestrator`, `haiku`) de poser trois questions, répondre par CDP, `Page.reload` au milieu, envoyer. Il lance ensuite volontiers un vrai agent de codage : appeler `stop_orchestrator` après l'essai. En plein travail : lui faire créer le module puis écrire une longue histoire dans le même tour, et envoyer pendant qu'il écrit.
 - L'utilisateur teste une instance pendant qu'on compile : renommer son `hubkeep.exe` (Windows le permet pendant qu'il tourne), puis compiler.

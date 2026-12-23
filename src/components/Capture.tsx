@@ -30,8 +30,10 @@ export function useFileDrop(onFiles: (files: Upload[]) => void) {
     };
   }, []);
   return {
-    onDragOver: (e: React.DragEvent) => e.preventDefault(),
+    // files only: text dragged into a field of the zone stays the browser's business
+    onDragOver: (e: React.DragEvent) => { if (e.dataTransfer.types.includes("Files")) e.preventDefault(); },
     onDrop: async (e: React.DragEvent) => {
+      if (!e.dataTransfer.types.includes("Files")) return;
       e.preventDefault();
       cb.current(await toUploads(Array.from(e.dataTransfer.files)));
     },

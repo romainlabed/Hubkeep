@@ -40,7 +40,32 @@ function AgentRow({ s, onDetails, onOpen, go }: { s: Session; onDetails: () => v
   );
 }
 
-/** Title bar button: the running agents by state; opens the list of all of them, and of those that just ended. */
+/** The running agents by state, and those that just ended. */
+export function AgentsList({ dash, onDetails, onOpen, go }: { dash: Dashboard | null; onDetails: (s: Session) => void; onOpen: (s: Session) => void; go: (p: Page) => void }) {
+  const t = useT();
+  const live = dash?.sessions ?? [];
+  const ended = (dash?.recent ?? []).filter((s) => s.ended_at && Date.now() - new Date(s.ended_at).getTime() < 86_400_000);
+  return (
+    <div className="notif agents-panel">
+      <header className="notif-head">
+        <strong>{t("agents")}</strong>
+        <button className="link small" onClick={() => go({ name: "dashboard" })}>{t("dashboard")}</button>
+      </header>
+      {live.length === 0 && <div className="notif-empty"><Bot size={22} /><span>{t("noAgents")}</span></div>}
+      {GROUPS.map(([state, title]) => {
+        const list = state === "ended" ? ended : live.filter((s) => s.state === state);
+        return list.length > 0 && (
+          <section key={state}>
+            <h4>{t(title)} <span className="muted">{list.length}</span></h4>
+            {list.map((s) => <AgentRow key={s.id} s={s} onDetails={() => onDetails(s)} onOpen={() => onOpen(s)} go={go} />)}
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Title bar button: the running agents by state; opens the list of them. */
 export function AgentsButton({ dash, bar, go }: { dash: Dashboard | null; bar: TopBar; go: (p: Page) => void }) {
   const t = useT();
   const anchor = useRef<HTMLButtonElement>(null);
@@ -52,33 +77,16 @@ export function AgentsButton({ dash, bar, go }: { dash: Dashboard | null; bar: T
     window.addEventListener("keydown", k);
     return () => window.removeEventListener("keydown", k);
   }, [open]);
-  const live = dash?.sessions ?? [];
-  const ended = (dash?.recent ?? []).filter((s) => s.ended_at && Date.now() - new Date(s.ended_at).getTime() < 86_400_000);
   const show = (s: Session) => { setOpen(false); setDetails(null); openTerminal(s, t); };
   const close = () => setOpen(false);
   return (
     <>
       <button ref={anchor} className={`tb-text ${open ? "on" : ""}`} onClick={() => setOpen(!open)} aria-expanded={open} aria-label={t("activeAgents")}>
-        <AgentDots sessions={live} bar={bar} />
+        <AgentDots sessions={dash?.sessions ?? []} bar={bar} />
       </button>
       {open && anchor.current && (
         <Popover anchor={anchor.current} onClose={close} width={474}>
-          <div className="notif agents-panel">
-            <header className="notif-head">
-              <strong>{t("agents")}</strong>
-              <button className="link small" onClick={() => { close(); go({ name: "dashboard" }); }}>{t("dashboard")}</button>
-            </header>
-            {live.length + ended.length === 0 && <div className="notif-empty"><Bot size={22} /><span>{t("noAgents")}</span></div>}
-            {GROUPS.map(([state, title]) => {
-              const list = state === "ended" ? ended : live.filter((s) => s.state === state);
-              return list.length > 0 && (
-                <section key={state}>
-                  <h4>{t(title)} <span className="muted">{list.length}</span></h4>
-                  {list.map((s) => <AgentRow key={s.id} s={s} onDetails={() => { close(); setDetails(s); }} onOpen={() => show(s)} go={(p) => { close(); go(p); }} />)}
-                </section>
-              );
-            })}
-          </div>
+          <AgentsList dash={dash} onDetails={(d) => { close(); setDetails(d); }} onOpen={show} go={(p) => { close(); go(p); }} />
         </Popover>
       )}
       {details && <SessionDetails s={details} onClose={() => setDetails(null)} onOpen={() => show(details)} />}

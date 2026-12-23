@@ -1,8 +1,8 @@
 //! Tauri commands called by the UI. Errors are returned as strings for display.
-use crate::{agents, assistant, convo, db, health, integration, launcher, pty, runs, servers, settings::Settings, skills, toast, tools, usage, workspace, Shared};
+use crate::{agents, assistant, convo, db, health, integration, launcher, pty, runs, servers, settings::Settings, skills, toast, tools, usage, widget, workspace, Shared};
 use base64::Engine;
 use serde_json::{json, Value};
-use tauri::State;
+use tauri::{Emitter, State};
 
 type R<T> = Result<T, String>;
 
@@ -55,6 +55,9 @@ pub fn save_settings(state: State<Shared>, settings: Settings) -> R<Vec<String>>
     }
     if old.autostart != settings.autostart {
         crate::apply_autostart(&state.app, settings.autostart);
+    }
+    if old.widget != settings.widget {
+        widget::sync(&state);
     }
     if old.port != settings.port {
         warnings.push("restart".into());
@@ -141,6 +144,7 @@ pub fn create_project(state: State<Shared>, name: String, path: String) -> R<i64
         return Err("path must be an absolute WSL path (e.g. /home/me/Project or /mnt/e/Project)".into());
     }
     let conn = state.db.lock().unwrap();
+    db::restore_path(&conn, &path).map_err(e)?;
     let id = db::ensure_project(&conn, &path, name.trim()).map_err(e)?;
     drop(conn);
     state.emit_changed();
@@ -170,12 +174,18 @@ pub fn update_project(state: State<Shared>, id: i64, patch: Value) -> R<()> {
 
 #[tauri::command]
 pub fn delete_project(state: State<Shared>, id: i64) -> R<()> {
+    let conversations = db::query(&state.db.lock().unwrap(), "SELECT id FROM conversations WHERE project_id = ?1", &[&id]).map_err(e)?;
+    // nothing is reported while they go: an orchestrator must not wake up
+    state.db.lock().unwrap().execute("UPDATE conversations SET report = 0 WHERE project_id = ?1", [id]).map_err(e)?;
+    // stops their agents and removes their files; it takes the database lock itself
+    for c in conversations {
+        convo::delete(&state, c["id"].as_i64().unwrap_or(0)).map_err(e)?;
+    }
     let files = {
         let conn = state.db.lock().unwrap();
         let files = db::query(&conn, "SELECT a.path FROM attachments a JOIN items i ON i.id = a.item_id WHERE i.project_id = ?1
             UNION ALL SELECT logo_path FROM projects WHERE id = ?1 AND logo_path IS NOT NULL", &[&id]).map_err(e)?;
-        conn.execute("DELETE FROM events WHERE project_id = ?1", [id]).map_err(e)?;
-        conn.execute("DELETE FROM projects WHERE id = ?1", [id]).map_err(e)?;
+        db::remove_project(&conn, id).map_err(e)?;
         files
     };
     for f in files {
@@ -601,6 +611,30 @@ pub fn quit_app(state: State<Shared>) {
     state.app.exit(0);
 }
 
+#[tauri::command]
+pub fn widget_fit(state: State<Shared>, width: f64, height: f64) {
+    widget::fit(&state.app, width, height);
+}
+
+/// A click in the widget: Hubkeep comes up on that page.
+#[tauri::command]
+pub fn widget_open(state: State<Shared>, page: Value) -> R<()> {
+    crate::show_main(&state.app);
+    state.app.emit_to("main", "hub://go", page).map_err(e)
+}
+
+/// The list of agents over the widget: opens it, or closes it.
+#[tauri::command]
+pub async fn widget_agents(state: State<'_, Shared>) -> R<()> {
+    let app = state.app.clone();
+    tokio::task::spawn_blocking(move || widget::agents(&app)).await.map_err(e)?.map_err(e)
+}
+
+#[tauri::command]
+pub fn taskbar_light() -> bool {
+    widget::taskbar_light()
+}
+
 // ---------------------------------------------------------------- workspaces
 
 /// Run on the database, then tell the page.
@@ -653,6 +687,12 @@ pub fn delete_module(state: State<Shared>, id: i64) -> R<()> {
     change(&state, |c| Ok(c.execute("DELETE FROM modules WHERE id = ?1", [id]).map(|_| ())?))?;
     pty::prune(&state);
     Ok(())
+}
+
+#[tauri::command]
+pub async fn send_answers(state: State<'_, Shared>, module: i64, answers: std::collections::HashMap<String, workspace::Reply>) -> R<()> {
+    let s = state.inner().clone();
+    tokio::task::spawn_blocking(move || workspace::send_answers(&s, module, answers)).await.map_err(e)?.map_err(e)
 }
 
 #[tauri::command]

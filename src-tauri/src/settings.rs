@@ -21,6 +21,9 @@ pub struct Settings {
     pub top_bar: TopBar,
     pub dashboard_bar: TopBar, // the dashboard's quotas: only its quota fields count
     pub dashboard_linked: bool, // it follows top_bar instead
+    pub widget: bool, // quotas and agents in a small window over the taskbar
+    pub widget_bar: TopBar,
+    pub widget_linked: bool, // it follows top_bar instead
     pub chat_bar: ChatBar,
     pub quota_refresh_min: u32, // how often the quotas are read again
     // General
@@ -30,6 +33,8 @@ pub struct Settings {
     pub capture_shortcut: String,
     pub capture_screenshot_shortcut: String, // opens the Windows snipping tool first, the shot is attached
     pub capture_keys: Vec<String>, // key combos sent once the capture window is open (e.g. start a dictation tool)
+    pub capture_floating: bool,    // quick capture as a square button at the bottom right
+    pub capture_in_bar: bool,      // quick capture as an icon in the title bar
     pub auto_triage: bool,         // the assistant turns each inbox note into a clean ticket as soon as it arrives
     pub triage_interval_min: u32,  // it also checks the inbox this often; 0 = never
     // Server / integration
@@ -83,6 +88,9 @@ impl Default for Settings {
             top_bar: TopBar::default(),
             dashboard_bar: TopBar { quota_style: "fill".into(), quota_reset: true, ..TopBar::default() },
             dashboard_linked: false,
+            widget: false,
+            widget_bar: TopBar { quota_style: "fill".into(), quota_reset: true, quota_name: false, ..TopBar::default() },
+            widget_linked: true,
             chat_bar: ChatBar::default(),
             quota_refresh_min: 5,
             close_to_tray: true,
@@ -91,6 +99,8 @@ impl Default for Settings {
             capture_shortcut: CAPTURE_SHORTCUT.into(),
             capture_screenshot_shortcut: SCREENSHOT_SHORTCUT.into(),
             capture_keys: vec![],
+            capture_floating: true,
+            capture_in_bar: false,
             auto_triage: true,
             triage_interval_min: 15,
             port: 47821,
@@ -269,9 +279,11 @@ mod tests {
         assert!(s.resume_command.contains("--suppressApplicationTitle"));
         assert_eq!(s.launch_command, "custom");
         assert!(s.auto_triage && s.assistant_agent == "claude");
+        assert!(s.capture_floating && !s.capture_in_bar);
         // a file from before the title bar settings, or with only some of them
         assert!(s.top_bar.agents && s.top_bar.states.len() == 4);
         assert!(!s.dashboard_linked && s.dashboard_bar.quota_style == "fill" && s.dashboard_bar.quota_agents.len() == 3);
+        assert!(!s.widget && s.widget_linked && s.widget_bar.quota_reset && !s.widget_bar.quota_name && s.widget_bar.agents);
         let some: Settings = serde_json::from_value(serde_json::json!({"top_bar": {"shape": "bar"}})).unwrap();
         assert!(some.top_bar.shape == "bar" && some.top_bar.quota_seconds == 10 && some.top_bar.overlap);
         let some: Settings = serde_json::from_value(serde_json::json!({"chat_bar": {"items": [{"id": "cost", "side": "off"}]}})).unwrap();

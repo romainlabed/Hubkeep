@@ -6,7 +6,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 const [out, hidePrefix = "/nothing"] = process.argv.slice(2);
 mkdirSync(out, { recursive: true });
 const targets = await (await fetch("http://127.0.0.1:9224/json")).json();
-const ws = new WebSocket(targets.find((t) => t.type === "page").webSocketDebuggerUrl);
+const ws = new WebSocket(targets.find((t) => t.type === "page" && !t.url.endsWith("#widget")).webSocketDebuggerUrl);
 await new Promise((r) => ws.addEventListener("open", r));
 let id = 0; const pending = new Map(); let onFrame = null;
 ws.addEventListener("message", (m) => {
@@ -78,8 +78,9 @@ async function still(name) { if (only && !only.includes(name)) return; await ev(
 
 await ev(`Object.keys(localStorage).filter((k) => k.startsWith('hubkeep.view.')).forEach((k) => localStorage.removeItem(k))`); // views of an earlier recording
 // the app reopens on its last mode and conversation: start from a new conversation, then the hub
+await ev(`document.querySelector('.side-modes button').click()`); await sleep(600);
+await ev(`localStorage.setItem('hubkeep.chat', '')`);
 await ev(`document.querySelector('.side-modes button:last-child').click()`); await sleep(600);
-await ev(`document.querySelector('.new-chat').click()`); await sleep(600);
 await ev(`document.querySelector('.side-modes button').click()`); await sleep(600);
 
 // ---------- stills ----------

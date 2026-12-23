@@ -1,0 +1,6 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "widget",
+  "windows": ["widget", "widget-agents"],
+  "permissions": ["core:event:default", "core:window:allow-start-dragging", "core:window:allow-close"]
+}

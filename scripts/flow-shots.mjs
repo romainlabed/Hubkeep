@@ -3,7 +3,7 @@
 import { writeFileSync } from "node:fs";
 const [out, theme = "dark"] = process.argv.slice(2);
 const targets = await (await fetch("http://127.0.0.1:9224/json")).json();
-const ws = new WebSocket(targets.find((t) => t.type === "page").webSocketDebuggerUrl);
+const ws = new WebSocket(targets.find((t) => t.type === "page" && !t.url.endsWith("#widget")).webSocketDebuggerUrl);
 await new Promise((r) => ws.addEventListener("open", r));
 let id = 0; const pending = new Map();
 ws.addEventListener("message", (m) => { const msg = JSON.parse(m.data); if (pending.has(msg.id)) { pending.get(msg.id)(msg); pending.delete(msg.id); } });

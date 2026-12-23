@@ -4,7 +4,7 @@ const [project, only = "claude,codex,antigravity"] = process.argv.slice(2);
 const P = Number(project);
 const MODELS = { claude: "haiku", codex: "gpt-5.6-luna", antigravity: "gemini-helium" };
 const targets = await (await fetch("http://127.0.0.1:9226/json")).json();
-const ws = new WebSocket(targets.find((t) => t.type === "page").webSocketDebuggerUrl);
+const ws = new WebSocket(targets.find((t) => t.type === "page" && !t.url.endsWith("#widget")).webSocketDebuggerUrl);
 await new Promise((r) => ws.addEventListener("open", r));
 let n = 0; const pending = new Map();
 ws.addEventListener("message", (m) => { const d = JSON.parse(m.data); pending.get(d.id)?.(d); pending.delete(d.id); });
@@ -158,7 +158,70 @@ try {
   await sleep(400);
   await open();
   expect("it is still there after leaving the page", await until("the screen", () => evaluate(`document.querySelector(".xterm-rows")?.textContent.includes("é42")`)).catch(() => false));
+
+  // the mouse selects what it points at in a zoomed terminal
+  const zoomNow = () => evaluate(`new DOMMatrix(getComputedStyle(document.querySelector(".canvas-world")).transform).a`);
+  if (Math.abs((await zoomNow()) - 1) < 0.01) { await evaluate(`document.querySelectorAll(".canvas-zoom .icon-btn")[2].click()`); await sleep(500); }
+  const line = await evaluate(`(() => { const row = [...document.querySelectorAll(".xterm-rows > div")].find((d) => d.textContent.startsWith("é42")) ?? [...document.querySelectorAll(".xterm-rows > div")].find((d) => d.textContent.includes("é42")), r = row.getBoundingClientRect(); return { left: r.x, y: r.y + r.height / 2, cell: r.width / 90 }; })()`);
+  const [from, to] = [line.left + 1.1 * line.cell, line.left + 30 * line.cell];
+  await mouse("mousePressed", from, line.y);
+  for (let i = 1; i <= 5; i++) await mouse("mouseMoved", from + ((to - from) * i) / 5, line.y);
+  await mouse("mouseReleased", to, line.y);
+  await sleep(300);
+  const sel = await evaluate(`[...document.querySelectorAll(".xterm-selection > div")].map((d) => d.getBoundingClientRect()).filter((r) => r.height > 0).map((r) => ({ left: r.left, right: r.right }))`);
+  expect("a selection follows the pointer when zoomed", Math.abs((await zoomNow()) - 1) > 0.01 && sel.length === 1 && Math.abs(sel[0].left - from) < line.cell && Math.abs(sel[0].right - to) < line.cell, JSON.stringify({ line, from, to, sel }));
+  expect("nothing covers a zoomed terminal", await evaluate(`!document.querySelector(".terminal-cover")`));
   await invoke("delete_module", { id: term });
+
+  // right click: the app's menu, on an empty part of the canvas so that the new note is not pushed aside
+  await evaluate(`localStorage.setItem("hubkeep.view.${id}", JSON.stringify({ x: -20000, y: -20000, k: 1 }))`);
+  await evaluate(`document.querySelectorAll(".sidebar .nav")[0].click()`);
+  await sleep(300);
+  await evaluate(`document.querySelectorAll(".sidebar .nav")[2].click()`);
+  await until("projects", () => evaluate(`!!document.querySelector(".project-card")`));
+  const project_ = (await invoke("list_projects")).find((p) => p.id === P).name;
+  await evaluate(`[...document.querySelectorAll(".project-card")].find((c) => c.textContent.includes(${JSON.stringify(project_)})).click()`);
+  await until("canvas", () => evaluate(`!!document.querySelector(".canvas")`));
+  await sleep(500);
+  // true when the browser keeps its own menu
+  const rightClick = (sel, x = 300, y = 200) => evaluate(`(() => { const el = document.querySelector(${JSON.stringify(sel)}), r = document.querySelector(".canvas").getBoundingClientRect();
+    return el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: r.x + ${x}, clientY: r.y + ${y} })); })()`);
+  const opened = () => evaluate(`[...document.querySelectorAll(".canvas-menu .menu-item")].map((b) => b.textContent.trim())`);
+  const escape = () => evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
+  const native = await rightClick(".canvas");
+  await sleep(200);
+  expect("a right click on the canvas opens the app's menu", !native && (await opened()).includes("Note"), JSON.stringify(await opened()));
+  const before = new Set((await space(id)).modules.map((m) => m.id));
+  await evaluate(`[...document.querySelectorAll(".canvas-menu .menu-item")].find((b) => b.textContent.trim() === "Note").click()`);
+  const added = await until("the new note", async () => (await space(id)).modules.find((m) => !before.has(m.id)));
+  expect("its note is centred where the click was", Math.abs(added.x + added.w / 2 - 20300) < 2 && Math.abs(added.y + added.h / 2 - 20200) < 2, JSON.stringify(added));
+  await sleep(500);
+  await rightClick(`[data-module="${added.id}"] > header`);
+  await sleep(200);
+  expect("a header has its module's menu", (await opened()).length === 4, JSON.stringify(await opened()));
+  await escape();
+  await sleep(200);
+  expect("Escape closes it", !(await opened()).length);
+  const asks = await mod({ kind: "questions", x: 21000, y: 20000, config: { questions: [{ question: "Smoke?" }] } });
+  await until("the questions module", () => evaluate(`!!document.querySelector('[data-module="${asks}"]')`));
+  await rightClick(`[data-module="${asks}"] > header`);
+  await sleep(200);
+  expect("a questions module cannot be duplicated", (await opened()).length === 3 && !(await opened()).some((l) => /^(Duplicate|Dupliquer)$/.test(l)), JSON.stringify(await opened()));
+  await escape();
+  await sleep(200);
+  await invoke("delete_module", { id: asks });
+  expect("a text field keeps the browser's menu", (await rightClick(".canvas textarea")) && !(await opened()).length);
+  await invoke("delete_module", { id: added.id });
+
+  // a floating panel stays open when something else scrolls by itself, as a conversation an agent writes in
+  await evaluate(`[...document.querySelectorAll("button.tb-text")].find((b) => b.textContent.includes("Agents")).click()`);
+  await sleep(300);
+  await evaluate(`(() => { const d = document.body.appendChild(document.createElement("div")); d.style.cssText = "height:20px;overflow:auto"; d.innerHTML = "<p style='height:200px'></p>"; d.scrollTop = 100; setTimeout(() => d.remove(), 100); })()`);
+  await sleep(300);
+  expect("the agents panel stays open when something else scrolls", await evaluate(`!!document.querySelector(".agents-panel")`));
+  await evaluate(`document.querySelector(".canvas").dispatchEvent(new MouseEvent("mousedown", { bubbles: true }))`);
+  await sleep(200);
+  expect("a click elsewhere closes it", !(await evaluate(`!!document.querySelector(".agents-panel")`)));
 
   // template
   const template = await invoke("save_template", { workspace: id, name: "Smoke" });
@@ -176,7 +239,7 @@ for (const agent of only === "none" ? [] : only.split(",")) {
   try {
     const own = await invoke("create_workspace", { project: P, name: agent, template: null });
     await invoke("show_workspace", { project: P, id: own });
-    c = await invoke("start_orchestrator", { project: P, agent, model: MODELS[agent], effort: "low", files: [],
+    c = await invoke("start_orchestrator", { project: P, agent, model: MODELS[agent], effort: "low", mcp: {}, files: [],
       text: `Do exactly this with your tools, then answer DONE. 1) add_module of kind blocks titled "Tickets" with one donut block bound to the query {"source":"items","group_by":"status"}. 2) add_module of kind html titled "Hello" whose html shows the project name read from a query on the source "project". 3) start_agent on branch smoke/${agent}-${Date.now() % 100000} with agent "${agent}", model "${MODELS[agent]}" and the task: "Create the file hello.txt containing hello. Nothing else."` });
     let asked = 0;
     const d = await until("the orchestrator's turn", async () => {
@@ -192,6 +255,12 @@ for (const agent of only === "none" ? [] : only.split(",")) {
     if (chat) {
       const w = await until("the agent's turn", async () => { const w = await invoke("get_conversation", { id: chat }); return !["working"].includes(w.conversation.state) && w; }, 90_000);
       expect(`${agent}: the agent does its task`, w.entries.some((e) => e.data.act === "edit" && e.data.status === "done"), JSON.stringify(w.entries.slice(-2)).slice(0, 500));
+      const told = await until("the report", async () => {
+        const d = await invoke("get_conversation", { id: c });
+        const i = d.entries.findIndex((e) => e.data.auto);
+        return i >= 0 && !["working", "waiting"].includes(d.conversation.state) && d.entries.slice(i + 1).some((e) => e.kind === "text") && d;
+      }, 120_000);
+      expect(`${agent}: is told its agent has finished, once, and reports`, told.entries.filter((e) => e.data.auto).length === 1);
     }
     await invoke("stop_orchestrator", { project: P });
   } catch (e) { expect(`${agent}: ${e}`, false, c ? JSON.stringify((await invoke("get_conversation", { id: c })).entries.slice(-2)).slice(0, 600) : ""); }

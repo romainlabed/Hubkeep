@@ -6,30 +6,35 @@ import { Modal } from "./ui";
 
 export type Option<T> = { value: T; label: ReactNode; hint?: string }; // hint: a line under the label, in the list only
 
-/** Floating panel under its anchor, in a portal so modals and scroll areas never clip it. */
-export function Popover({ anchor, onClose, children, width }: { anchor: HTMLElement; onClose: () => void; children: ReactNode; width?: number }) {
+/** Floating panel under its anchor (an element, or a point of the window for a context menu), in a portal so modals and scroll areas never clip it. */
+export function Popover({ anchor, onClose, children, width }: { anchor: HTMLElement | { x: number; y: number }; onClose: () => void; children: ReactNode; width?: number }) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ top: number; left: number; width: number } | null>(null);
   useLayoutEffect(() => {
-    const r = anchor.getBoundingClientRect();
+    const r = "contains" in anchor ? anchor.getBoundingClientRect() : new DOMRect(anchor.x, anchor.y, 0, 0);
     const h = ref.current?.offsetHeight ?? 0;
-    const w = Math.max(width ?? 0, r.width);
+    const w = Math.max(width ?? 0, r.width, ref.current?.offsetWidth ?? 0); // its own width too: squeezed by the edge, a label would wrap and grow it
     const below = r.bottom + 6 + h <= window.innerHeight;
-    setPos({ top: below ? r.bottom + 6 : Math.max(8, r.top - 6 - h), left: Math.min(r.left, window.innerWidth - w - 8), width: w });
+    setPos({ top: below ? r.bottom + 6 : Math.max(8, r.top - 6 - h), left: Math.max(8, Math.min(r.left, window.innerWidth - w - 8)), width: w });
   }, [anchor, width]);
   useEffect(() => {
     const down = (e: MouseEvent) => {
-      if (!ref.current?.contains(e.target as Node) && !anchor.contains(e.target as Node)) onClose();
+      if (!ref.current?.contains(e.target as Node) && !("contains" in anchor && anchor.contains(e.target as Node))) onClose();
     };
+    // Under an element, only a scroll that moves it: an agent writing elsewhere scrolls its own log. At a point, any wheel outside the menu.
     const away = (e: Event) => {
-      if (!ref.current?.contains(e.target as Node)) onClose();
+      const t = e.target as Node;
+      if ("contains" in anchor ? t.contains(anchor) : !ref.current?.contains(t)) onClose();
     };
-    window.addEventListener("mousedown", down);
-    window.addEventListener("scroll", away, true);
+    // At a point: the canvas cancels the mousedown of its middle button.
+    const point = !("contains" in anchor);
+    const [press, roll] = point ? ["pointerdown", "wheel"] as const : ["mousedown", "scroll"] as const;
+    window.addEventListener(press, down, point);
+    window.addEventListener(roll, away, true);
     window.addEventListener("resize", onClose);
     return () => {
-      window.removeEventListener("mousedown", down);
-      window.removeEventListener("scroll", away, true);
+      window.removeEventListener(press, down, point);
+      window.removeEventListener(roll, away, true);
       window.removeEventListener("resize", onClose);
     };
   }, [anchor, onClose]);

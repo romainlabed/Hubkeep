@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { Page } from "../components/Shell";
 
 export type AgentColors = Record<"waiting" | "working" | "background" | "idle", string>;
 export type TopBar = {
@@ -40,6 +41,9 @@ export type Settings = {
   top_bar: TopBar;
   dashboard_bar: TopBar; // only its quota_* fields and `quotas`
   dashboard_linked: boolean; // the dashboard follows top_bar instead
+  widget: boolean; // the window over the Windows taskbar
+  widget_bar: TopBar;
+  widget_linked: boolean; // it follows top_bar instead
   chat_bar: ChatBar;
   quota_refresh_min: number;
   close_to_tray: boolean;
@@ -48,6 +52,8 @@ export type Settings = {
   capture_shortcut: string;
   capture_screenshot_shortcut: string;
   capture_keys: string[];
+  capture_floating: boolean;
+  capture_in_bar: boolean;
   auto_triage: boolean;
   triage_interval_min: number;
   port: number;
@@ -242,7 +248,7 @@ export type Conversation = {
   updated_at: string;
 };
 export type ToolData = { tool: string; act: string; title: string; status: "running" | "done" | "failed"; output?: string; exit?: number; diffs?: { path: string; diff: string }[] };
-export type EntryData = Partial<ToolData> & { text?: string; code?: string; files?: { name: string; mime: string; path: string }[] } & Partial<TurnData>;
+export type EntryData = Partial<ToolData> & { auto?: boolean; text?: string; code?: string; files?: { name: string; mime: string; path: string }[] } & Partial<TurnData>;
 /** What a turn used, and the whole conversation since its beginning, as far as the agent tells. */
 export type TurnData = { ms: number; tokens: number; input: number; cached: number; output: number; cost: number | null; total: { tokens: number; cost: number | null } };
 /** Something to type after a "/". */
@@ -292,7 +298,7 @@ export type Integration = {
   version: string;
 };
 
-export type ModuleKind = "chat" | "terminal" | "agents" | "backlog" | "chart" | "info" | "note" | "blocks" | "html" | "scene";
+export type ModuleKind = "chat" | "terminal" | "agents" | "backlog" | "chart" | "info" | "note" | "blocks" | "html" | "scene" | "questions";
 /** Live data of a project, see `query` in workspace.rs. */
 export type Query = { source: string; group_by?: string; metric?: string; filter?: Record<string, unknown>; days?: number; limit?: number };
 export type Row = Record<string, unknown>;
@@ -307,7 +313,10 @@ export type ModuleConfig = {
   order?: number; // scene: its place in the list
   blocks?: Block[]; // blocks
   html?: string; queries?: Record<string, Query>; // html
+  questions?: Question[]; answers?: Replies; sent?: string; // questions
 };
+/** Question -> what was picked and written. */
+export type Replies = Record<string, { picked: string[]; text: string }>;
 export type CanvasModule = { id: number; kind: ModuleKind; title: string; x: number; y: number; w: number; h: number; z: number; config: ModuleConfig };
 export type Workspace = { id: number; name: string; modules: CanvasModule[] };
 export type Template = { id: number; name: string; is_default: number; modules: number };
@@ -382,6 +391,7 @@ export const api = {
   addModule: (workspace: number, module: { kind: ModuleKind; near?: [number, number] } & ModulePatch) => invoke<number>("add_module", { workspace, module }),
   updateModule: (id: number, patch: ModulePatch) => invoke<void>("update_module", { id, patch }),
   deleteModule: (id: number) => invoke<void>("delete_module", { id }),
+  sendAnswers: (module: number, answers: Replies) => invoke<void>("send_answers", { module, answers }),
   queryData: (project: number, query: Query) => invoke<Row[]>("query_data", { project, query }),
   listTemplates: () => invoke<Template[]>("list_templates"),
   saveTemplate: (workspace: number, name: string) => invoke<number>("save_template", { workspace, name }),
@@ -411,6 +421,10 @@ export const api = {
   projectServers: (project: number | null) => invoke<ProjectServer[]>("project_servers", { project }),
   setProjectServer: (projects: number[], name: string, on: boolean) => invoke<void>("set_project_server", { projects, name, on }),
   quitApp: () => invoke<void>("quit_app"),
+  widgetFit: (width: number, height: number) => invoke<void>("widget_fit", { width, height }),
+  widgetOpen: (page: Page) => invoke<void>("widget_open", { page }),
+  widgetAgents: () => invoke<void>("widget_agents"),
+  taskbarLight: () => invoke<boolean>("taskbar_light"),
   sessionUsage: (id: string) => invoke<SessionUsage | null>("session_usage", { id }),
   deleteSession: (id: string) => invoke<void>("delete_session", { id }),
   summarizeSession: (id: string) => invoke<string>("summarize_session", { id }),

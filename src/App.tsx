@@ -1,10 +1,12 @@
 import { listen } from "@tauri-apps/api/event";
+import { Zap } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CaptureModal } from "./components/Capture";
+import { QuickChat } from "./components/QuickChat";
 import { Sidebar, TitleBar, type Page } from "./components/Shell";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { api, type Settings, type Upload } from "./lib/api";
-import { useLive } from "./lib/hooks";
+import { useAppTheme, useLive, useLook } from "./lib/hooks";
 import { quotaRefresh } from "./lib/agents";
 import { nav } from "./lib/nav";
 import { useProjectIcons } from "./lib/projectIcon";
@@ -21,17 +23,6 @@ import { SettingsPage } from "./pages/Settings";
 import { StatsPage } from "./pages/Stats";
 import { ToolsPage } from "./pages/Tools";
 
-function useSystemDark() {
-  const mq = window.matchMedia("(prefers-color-scheme: dark)");
-  const [dark, setDark] = useState(mq.matches);
-  useEffect(() => {
-    const f = (e: MediaQueryListEvent) => setDark(e.matches);
-    mq.addEventListener("change", f);
-    return () => mq.removeEventListener("change", f);
-  }, [mq]);
-  return dark;
-}
-
 const CHAT_KEY = "hubkeep.chat"; // the conversation on screen when the app was in Chat mode, "" for a new one
 const lastChat = (v: string | null): Page => ({ name: "chat", chatId: Number(v) || undefined });
 
@@ -40,9 +31,9 @@ export default function App() {
   const [page, setPage] = useState<Page>(() => (localStorage.getItem("hubkeep.mode") === "chat" ? lastChat(localStorage.getItem(CHAT_KEY)) : { name: "dashboard" }));
   const [settingsTab, setSettingsTab] = useState<string | null>(null); // the settings open over the page
   const [quitting, setQuitting] = useState(0); // agents at work while the user wants to quit
+  const [quickChat, setQuickChat] = useState(false);
   const hub = useRef<Page>({ name: "dashboard" });
   const [capture, setCapture] = useState<{ id: number; files: Upload[] } | null>(null);
-  const systemDark = useSystemDark();
   const dash = useLive(api.dashboard);
 
   const go = useCallback((p: Page) => {
@@ -51,6 +42,7 @@ export default function App() {
     else hub.current = p;
     localStorage.setItem("hubkeep.mode", p.name === "chat" ? "chat" : "hub");
     setSettingsTab(null);
+    setQuickChat(false);
     setPage(p);
   }, []);
   nav.go = go;
@@ -61,6 +53,7 @@ export default function App() {
     const uns = [
       listen<number>("hub://open-chat", (e) => go({ name: "chat", chatId: e.payload })),
       listen<{ module: number; workspace: number; project: number }>("hub://open-module", ({ payload: m }) => go({ name: "project", projectId: m.project, workspaceId: m.workspace, moduleId: m.module })),
+      listen<Page>("hub://go", ({ payload: p }) => (p.chatId ? nav.chat : go)(p)), // a click in the widget
       listen<number>("hub://quit", (e) => setQuitting(e.payload)),
     ];
     return () => uns.forEach((u) => u.then((f) => f()));
@@ -77,19 +70,10 @@ export default function App() {
 
   useProjectIcons();
 
-  useEffect(() => {
-    if (!settings) return;
-    const root = document.documentElement;
-    root.dataset.theme = settings.theme === "system" ? (systemDark ? "dark" : "light") : settings.theme;
-    root.dataset.density = settings.density;
-    root.style.setProperty("--accent", settings.accent);
-    for (const [state, color] of Object.entries(settings.agent_colors)) root.style.setProperty(`--st-${state}`, color);
-    root.style.fontSize = `${settings.font_size}px`;
-    root.lang = settings.language;
-  }, [settings, systemDark]);
+  const theme = useAppTheme(settings);
+  useLook(settings, theme);
 
   if (!settings) return null;
-  const theme = settings.theme === "system" ? (systemDark ? "dark" : "light") : settings.theme;
   const tr = (k: Parameters<typeof translate>[1], v?: Record<string, string | number>) => translate(settings.language, k, v);
   const toggleTheme = () => {
     const next = { ...settings, theme: theme === "dark" ? ("light" as const) : ("dark" as const) };
@@ -99,15 +83,21 @@ export default function App() {
   // capture goes to the project the most recent agent works on
   const defaultProject = dash.data?.sessions[0]?.project_id ?? null;
 
+  const openCapture = () => setCapture({ id: Date.now(), files: [] });
+
   const canvas = page.name === "project" && isCanvas(page.tab);
 
   return (
     <LangContext.Provider value={settings.language}>
     <ChatBarContext.Provider value={settings.chat_bar}>
-      <div className="app">
-        <TitleBar dash={dash.data} bar={settings.top_bar} theme={theme} onTheme={toggleTheme} go={go} />
+      <div className={`app ${settings.capture_floating ? "has-fab" : ""}`}>
+        <TitleBar dash={dash.data} bar={settings.top_bar} theme={theme} onTheme={toggleTheme} go={go} onCapture={settings.capture_in_bar ? openCapture : undefined} />
         <div className="body">
-          <Sidebar page={page} mini={canvas} go={go} onMode={(chat) => go(chat ? lastChat(localStorage.getItem(CHAT_KEY)) : hub.current)} dash={dash.data} onCapture={() => setCapture({ id: Date.now(), files: [] })} />
+          <Sidebar page={page} mini={canvas} go={go} onMode={(chat) => go(chat ? lastChat(localStorage.getItem(CHAT_KEY)) : hub.current)} dash={dash.data} onNewChat={() => {
+            if (page.name !== "chat") return setQuickChat(true);
+            go({ name: "chat" });
+            document.querySelector<HTMLTextAreaElement>(".chat-main textarea")?.focus(); // already on that screen: show it answered
+          }} />
           <main className={`main ${page.name === "chat" ? "chat-main" : canvas ? "canvas-main" : ""}`}>
             <UpdateBanner enabled={settings.auto_update} />
             {page.name === "dashboard" && <Dashboard bar={settings.dashboard_linked ? settings.top_bar : settings.dashboard_bar} go={go} />}
@@ -121,6 +111,8 @@ export default function App() {
             {page.name === "chat" && <ChatPage page={page} go={go} settings={settings} />}
           </main>
         </div>
+        {settings.capture_floating && <button className="capture-fab" onClick={openCapture} title={tr("capture")} aria-label={tr("capture")}><Zap size={20} /></button>}
+        {quickChat && <QuickChat projectId={page.name === "project" ? page.projectId : undefined} settings={settings} go={go} onClose={() => setQuickChat(false)} />}
         <Toaster />
         <Asker />
         {settingsTab && (

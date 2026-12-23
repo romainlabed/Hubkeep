@@ -1,11 +1,12 @@
 //! Conversations with coding agents inside the app: one hidden process per conversation in use, what it says
 //! kept in the database, and what it may do without asking.
 use crate::agents::{self, Answer, Ask, File, Out, Proto, Start};
-use crate::{db, hooks, launcher, paths, servers, terminal, toast::Toast, AppState, Shared};
+use crate::{db, hooks, launcher, paths, servers, terminal, toast::Toast, workspace, AppState, Shared};
 use rusqlite::Connection;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::Emitter;
@@ -67,6 +68,7 @@ pub struct Convos {
     viewing: Mutex<HashSet<i64>>, // conversations on screen
     pub canvas: Mutex<HashMap<i64, i64>>, // workspace last shown, by project
     keys: Mutex<HashMap<String, i64>>, // what lets an orchestrator, by conversation, use its tools
+    closing: AtomicBool, // Hubkeep is closing: no process starts any more
 }
 
 // ---------------------------------------------------------------- database
@@ -127,6 +129,7 @@ pub fn recover(conn: &Connection) -> anyhow::Result<()> {
     }
     conn.execute_batch(
         "UPDATE conversations SET state = 'idle' WHERE state IN ('working','waiting');
+         UPDATE conversations SET report = 0;
          UPDATE sessions SET state = 'ended', ended_at = last_event_at WHERE state != 'ended' AND id IN (SELECT session FROM conversations);
          UPDATE conversation_entries SET data = json_set(data, '$.status', 'failed') WHERE kind = 'tool' AND json_extract(data, '$.status') = 'running';",
     )?;
@@ -428,6 +431,15 @@ pub struct Upload {
 }
 
 pub fn send(state: &Shared, id: i64, text: String, uploads: Vec<Upload>) -> anyhow::Result<()> {
+    deliver(state, id, text, uploads, false)
+}
+
+/// A message Hubkeep writes itself, shown apart from the developer's.
+pub fn send_auto(state: &Shared, id: i64, text: String) -> anyhow::Result<()> {
+    deliver(state, id, text, vec![], true)
+}
+
+fn deliver(state: &Shared, id: i64, text: String, uploads: Vec<Upload>, auto: bool) -> anyhow::Result<()> {
     use base64::Engine;
     anyhow::ensure!(!text.trim().is_empty() || !uploads.is_empty(), "empty message");
     let mut files = vec![];
@@ -448,12 +460,14 @@ pub fn send(state: &Shared, id: i64, text: String, uploads: Vec<Upload>) -> anyh
         }
         conn.execute("UPDATE conversations SET archived = 0 WHERE id = ?1", [id])?;
         conn.execute("UPDATE sessions SET last_prompt = ?1, est_min = NULL, est_max = NULL WHERE id = (SELECT session FROM conversations WHERE id = ?2)", (hooks::truncate(&text, 500), id))?;
-        put(&conn, id, &format!("me:{}", chrono::Utc::now().timestamp_micros()), "user", &json!({"text": text, "files": files}))?
+        put(&conn, id, &format!("me:{}", chrono::Utc::now().timestamp_micros()), "user", &json!({"text": text, "files": files, "auto": auto.then_some(true)}))?
     };
     emit(state, id, json!({"entry": saved}));
     let mut cmd = Cmd::Prompt(text, files);
     let live = {
         let mut open = state.convos.open.lock().unwrap();
+        // under the lock `shutdown` takes to stop them all: none is left behind
+        anyhow::ensure!(!closing(state), "Hubkeep is closing");
         if let Some(h) = open.get(&id) {
             match h.tx.send(cmd) {
                 Ok(()) => return Ok(()),
@@ -476,6 +490,8 @@ pub fn answer(state: &AppState, id: i64, ask: String, a: Answer) -> bool {
 }
 
 pub fn interrupt(state: &AppState, id: i64) -> bool {
+    // stopped on purpose: nothing to report about it
+    let _ = state.db.lock().unwrap().execute("UPDATE conversations SET report = 0 WHERE id = ?1", [id]);
     tell(state, id, Cmd::Interrupt)
 }
 
@@ -487,7 +503,7 @@ pub fn update(state: &AppState, id: i64, patch: &Value) -> anyhow::Result<()> {
             conn.execute("UPDATE conversations SET title = ?1, renamed = 1 WHERE id = ?2", (hooks::truncate(t, 120), id))?;
         }
         if let Some(a) = patch["archived"].as_bool() {
-            conn.execute("UPDATE conversations SET archived = ?1 WHERE id = ?2", (a, id))?;
+            conn.execute("UPDATE conversations SET archived = ?1, report = report AND NOT ?1 WHERE id = ?2", (a, id))?;
         }
         let mut restart = false;
         for k in ["model", "effort", "mode"] {
@@ -514,9 +530,12 @@ pub fn update(state: &AppState, id: i64, patch: &Value) -> anyhow::Result<()> {
 }
 
 /// Forget a conversation. The agent keeps its own copy of it.
-pub fn delete(state: &AppState, id: i64) -> anyhow::Result<()> {
+pub fn delete(state: &Shared, id: i64) -> anyhow::Result<()> {
     tell(state, id, Cmd::Stop);
     let conn = state.db.lock().unwrap();
+    let parent = parent_of(&conn, id);
+    // ids are used again: what its own agents owe must not go to the next conversation
+    conn.execute("UPDATE conversations SET report = 0 WHERE parent = ?1", [id])?;
     for e in db::query(&conn, "SELECT data FROM conversation_entries WHERE conversation_id = ?1 AND kind = 'user'", &[&id])? {
         let data: Value = e["data"].as_str().and_then(|d| serde_json::from_str(d).ok()).unwrap_or_default();
         for f in data["files"].as_array().into_iter().flatten() {
@@ -527,10 +546,27 @@ pub fn delete(state: &AppState, id: i64) -> anyhow::Result<()> {
         }
     }
     track(&conn, id, "ended")?;
+    // ids are used again: the answers must not go to the next conversation
+    conn.execute("UPDATE modules SET config = json_remove(config, '$.conversation_id') WHERE kind = 'questions' AND json_extract(config, '$.conversation_id') = ?1", [id])?;
     conn.execute("DELETE FROM conversations WHERE id = ?1", [id])?;
     drop(conn);
+    if let Some(o) = parent {
+        workspace::report(state, o); // it may have been the last one waited for
+    }
     state.emit_changed();
     Ok(())
+}
+
+fn parent_of(conn: &Connection, id: i64) -> Option<i64> {
+    conn.query_row("SELECT parent FROM conversations WHERE id = ?1", [id], |r| r.get(0)).unwrap_or(None)
+}
+
+/// An agent has stopped working: its orchestrator may be owed a report.
+fn report_to_parent(state: &Shared, id: i64) {
+    let parent = parent_of(&state.db.lock().unwrap(), id);
+    if let Some(o) = parent {
+        workspace::report(state, o);
+    }
 }
 
 /// The page shows these conversations now.
@@ -557,8 +593,13 @@ pub fn busy(conn: &Connection) -> i64 {
     conn.query_row("SELECT count(*) FROM conversations WHERE state IN ('working','waiting')", [], |r| r.get(0)).unwrap_or(0)
 }
 
+pub fn closing(state: &AppState) -> bool {
+    state.convos.closing.load(Ordering::SeqCst)
+}
+
 /// Hubkeep is closing: stop every agent, and give them a moment to save their session.
 pub fn shutdown(state: &AppState) {
+    state.convos.closing.store(true, Ordering::SeqCst);
     for h in state.convos.open.lock().unwrap().values() {
         let _ = h.tx.send(Cmd::Stop);
     }
@@ -679,7 +720,7 @@ async fn run(state: Shared, id: i64, mut rx: UnboundedReceiver<Cmd>, live: Arc<M
         while let Ok(cmd) = rx.try_recv() {
             match cmd {
                 Cmd::Prompt(t, f) => queue.push_back((t, f)),
-                Cmd::Stop => queue.clear(),
+                Cmd::Stop | Cmd::Interrupt => queue.clear(), // stopped before it could start
                 _ => {}
             }
         }
@@ -704,6 +745,7 @@ async fn run(state: Shared, id: i64, mut rx: UnboundedReceiver<Cmd>, live: Arc<M
         }
     }
     emit_state(&state, id, &live);
+    report_to_parent(&state, id);
 }
 
 /// Store the text being written. It is kept in memory: more may come under the same key.
@@ -952,6 +994,9 @@ async fn session(state: &Shared, id: i64, rx: &mut UnboundedReceiver<Cmd>, queue
                             if queue.is_empty() || error.is_some() {
                                 queue.clear();
                                 finish(state, id, live, error);
+                                if rx.is_empty() {
+                                    report_to_parent(state, id); // its process stays: `run` does not end yet
+                                }
                             }
                         }
                     }
@@ -1125,8 +1170,14 @@ async fn ask_agent(state: &Shared, agent: &str, path: &str, mut wanted: u8) -> a
     Ok(())
 }
 
-/// Look again at the three agents: installed, signed in, models, limits.
+/// Look again at the three agents: installed, signed in, models, limits. Asked again meanwhile (the window and the
+/// widget both do), it waits for the same reading.
 pub async fn refresh(state: Shared) -> anyhow::Result<()> {
+    static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let Ok(_one) = ONE.try_lock() else {
+        let _ = ONE.lock().await;
+        return Ok(());
+    };
     forget_path();
     let st = state.clone();
     let path = tokio::task::spawn_blocking(move || user_path(&st)).await??;

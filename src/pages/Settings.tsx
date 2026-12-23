@@ -1,11 +1,10 @@
 import { getVersion } from "@tauri-apps/api/app";
 import { openPath, openUrl } from "@tauri-apps/plugin-opener";
-import { check } from "@tauri-apps/plugin-updater";
-import { Bell, Bot, CheckCircle2, ChevronDown, ChevronRight, Copy, Download, GripVertical, Info, LayoutDashboard, MessagesSquare, Monitor, Network, Moon, NotebookText, PanelTop, Pipette, Palette, Plug, Plus, RotateCcw, Sun, TerminalSquare, X, XCircle, Zap } from "lucide-react";
+import { Bell, Bot, CheckCircle2, ChevronDown, ChevronRight, Copy, Download, GripVertical, Info, LayoutDashboard, MessagesSquare, Monitor, Network, Moon, NotebookText, PanelBottom, PanelTop, Pipette, Palette, Plug, Plus, RotateCcw, Sun, TerminalSquare, X, XCircle, Zap } from "lucide-react";
 import { Fragment, ReactNode, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Select, ShortcutRecorder, Slider, toast } from "../components/controls";
-import { installUpdate } from "../components/UpdateBanner";
+import { RichMarkdown } from "../components/Readme";
 import { AgentDots, BAR_STATES, QuotaItem, QuotaTicker } from "../components/TopBar";
 import { ErrorLine, Spinner, StateBadge } from "../components/ui";
 import { AGENT_IDS, AgentMark, AGENTS, problemKind, refreshAgents, refreshStale, useAgents, UsePill } from "../lib/agents";
@@ -13,6 +12,7 @@ import { api, type AgentColors, type ChatBar, type ChatBarId, type ChatBarItem, 
 import { useAction } from "../lib/hooks";
 import { timeAgo } from "../lib/format";
 import { useLang, useT } from "../lib/i18n";
+import { checkForUpdate, install, useUpdate } from "../lib/updates";
 import { Choices, InfoBar, Problem } from "./Chat";
 
 // Settings carry many labels; they live here as [en, fr] to keep i18n.ts readable.
@@ -22,6 +22,7 @@ type Txt = { en: string; fr: string };
 const SECTIONS: [string, ReactNode, Txt][] = [
   ["appearance", <Palette size={16} />, L("Appearance", "Apparence")],
   ["topbar", <PanelTop size={16} />, L("Top bar", "Barre du haut")],
+  ["widget", <PanelBottom size={16} />, L("Widget", "Widget")],
   ["dashboard", <LayoutDashboard size={16} />, L("Dashboard", "Tableau de bord")],
   ["chat", <MessagesSquare size={16} />, L("Chat", "Chat")],
   ["general", <Monitor size={16} />, L("General", "Général")],
@@ -38,7 +39,7 @@ const SECTIONS: [string, ReactNode, Txt][] = [
 
 const moveTo = <T,>(a: T[], from: number, to: number) => { const b = [...a]; b.splice(to, 0, ...b.splice(from, 1)); return b; };
 
-/** Drag the rows of a `data-rows` list by their grip. Followed with the pointer: Tauri keeps the drag and drop of the browser for itself on Windows. */
+/** Drag the rows of a `data-rows` list by their grip. Followed with the pointer: the rows move under it as it goes. */
 function useReorder<T>(items: T[], save: (items: T[]) => void) {
   const [live, setLive] = useState<{ items: T[]; at: number } | null>(null);
   const start = (e: React.PointerEvent, from: number) => {
@@ -171,6 +172,7 @@ export function SettingsPage({ settings, onChange, tab }: { settings: Settings; 
         )}
 
         {section === "topbar" && <TopBarSection s={s} set={set} tr={tr} field={field} def={defs?.top_bar} minutes={defs?.quota_refresh_min} />}
+        {section === "widget" && <WidgetSection s={s} set={set} tr={tr} field={field} toggle={toggle} def={defs?.widget_bar} minutes={defs?.quota_refresh_min} />}
         {section === "dashboard" && <DashboardSection s={s} set={set} tr={tr} field={field} def={defs?.dashboard_bar} minutes={defs?.quota_refresh_min} />}
 
         {section === "chat" && <ChatSection s={s} set={set} tr={tr} field={field} def={defs?.chat_bar} />}
@@ -187,6 +189,8 @@ export function SettingsPage({ settings, onChange, tab }: { settings: Settings; 
         {section === "capture" && (
           <>
             <h2>{tr(L("Quick capture", "Capture rapide"))}</h2>
+            {toggle("capture_floating", L("Floating button at the bottom right", "Bouton flottant en bas à droite"))}
+            {toggle("capture_in_bar", L("Button in the top bar", "Bouton dans la barre du haut"), L("The global shortcuts work even with both off.", "Les raccourcis globaux marchent même si les deux sont coupés."))}
             {shortcut("capture_shortcut", L("Shortcut without a screenshot", "Raccourci sans capture d'écran"), L("Works everywhere in Windows. Click the button, then press the keys.", "Fonctionne partout dans Windows. Clique sur le bouton, puis appuie sur les touches."))}
             {shortcut("capture_screenshot_shortcut", L("Shortcut with a screenshot", "Raccourci avec capture d'écran"), L("Opens the Windows snipping tool first; the shot is attached. Escape cancels everything.", "Ouvre d'abord l'outil Capture d'écran de Windows ; l'image est jointe. Échap annule tout."))}
             {s.capture_shortcut && s.capture_shortcut === s.capture_screenshot_shortcut && <p className="notice danger">{tr(L("Both shortcuts are the same: only the one without a screenshot works.", "Les deux raccourcis sont identiques : seul celui sans capture d'écran fonctionne."))}</p>}
@@ -210,7 +214,7 @@ export function SettingsPage({ settings, onChange, tab }: { settings: Settings; 
                 <button className="btn small ghost" onClick={() => set("capture_keys", [...s.capture_keys, ""])}><Plus size={14} /> {tr(L("Add a key combo", "Ajouter un combo de touches"))}</button>
               </div>
             ), L("Sent in order once the capture window is open, e.g. Win+H to start Windows voice typing.", "Envoyés dans l'ordre une fois la fenêtre de capture ouverte, ex. Win+H pour lancer la saisie vocale de Windows."))}
-            {toggle("auto_triage", L("Let the assistant triage each new note", "Faire trier chaque nouvelle note par l'assistant"), L("Picks the project, the kind and a title, and rewrites the note as a prompt an agent can take over through MCP. Your original note is kept. Needs an API key.", "Choisit le projet, le type et un titre, et réécrit la note en prompt qu'un agent peut reprendre via le MCP. Ta note d'origine est gardée. Nécessite une clé API."))}
+            {toggle("auto_triage", L("Let the assistant triage each new note", "Faire trier chaque nouvelle note par l'assistant"), L("Picks the project, the kind and a title, and rewrites the note as a prompt an agent can take over through MCP. Your original note is kept. No API key: it runs on the assistant's tool and your own plan, and does not start above the usage limit set in the Assistant section.", "Choisit le projet, le type et un titre, et réécrit la note en prompt qu'un agent peut reprendre via le MCP. Ta note d'origine est gardée. Aucune clé API : il utilise l'outil de l'assistant, sur ton abonnement, et ne démarre pas au-delà de la limite d'utilisation réglée dans la section Assistant."))}
           </>
         )}
 
@@ -451,22 +455,35 @@ function AssistantSection({ s, set, tr, field, slide, toggle }: Common) {
 }
 
 function UpdatesSection({ tr, toggle }: Common) {
-  const [state, setState] = useState<string | null>(null);
+  const t = useT();
+  const { update, installing, error } = useUpdate();
+  const [version, setVersion] = useState("");
+  const [upToDate, setUpToDate] = useState(false);
   const a = useAction();
+  useEffect(() => { getVersion().then(setVersion); }, []);
   return (
     <>
       <h2>{tr(L("Updates", "Mises à jour"))}</h2>
       {toggle("auto_update", L("Check for updates automatically", "Vérifier les mises à jour automatiquement"), L("Updates come from GitHub releases and are signed.", "Les mises à jour viennent des releases GitHub et sont signées."))}
+      <p className="row muted">{tr(L("Installed version:", "Version installée :"))} {version}</p>
       <div className="row gap">
-        <button className="btn" disabled={a.busy} onClick={() => a.run(async () => {
-          const u = await check();
-          if (!u) return setState(tr(L("You are up to date.", "Tu es à jour.")));
-          setState(tr(L(`Installing ${u.version}…`, `Installation de ${u.version}…`)));
-          await installUpdate(u);
+        <button className="btn" disabled={a.busy || installing} onClick={() => a.run(async () => {
+          setUpToDate(false);
+          setUpToDate(!(await checkForUpdate()));
         })}>{a.busy && <Spinner />} {tr(L("Check now", "Vérifier maintenant"))}</button>
-        {state && <span className="muted">{state}</span>}
+        {upToDate && !update && <span className="muted">{tr(L("You are up to date.", "Tu es à jour."))}</span>}
       </div>
       <ErrorLine error={a.error} />
+      {update && (
+        <div className="panel">
+          <strong>{t("updateAvailable", { v: update.version })}</strong>
+          {update.body && <RichMarkdown text={update.body} />}
+          <div className="row gap">
+            <button className="btn primary" disabled={installing} onClick={install}>{installing && <Spinner />} {t("installRestart")}</button>
+          </div>
+          <ErrorLine error={error} />
+        </div>
+      )}
     </>
   );
 }
@@ -544,7 +561,7 @@ function QuotaRefresh({ s, set, tr, field, def }: { s: Settings; set: Common["se
   const label = L("Read the quotas every", "Lire les quotas toutes les");
   return (
     <>
-      {field(label, <Slider value={s.quota_refresh_min} def={def ?? 5} min={1} max={60} unit="min" label={tr(label)} resetLabel={tr(L("Default", "Par défaut"))} onChange={(v) => set("quota_refresh_min", v)} />, L("For the top bar and the dashboard, while the window is visible. Costs nothing on your plans.", "Pour la barre du haut et le tableau de bord, quand la fenêtre est visible. Ne consomme pas tes abonnements."))}
+      {field(label, <Slider value={s.quota_refresh_min} def={def ?? 5} min={1} max={60} unit="min" label={tr(label)} resetLabel={tr(L("Default", "Par défaut"))} onChange={(v) => set("quota_refresh_min", v)} />, L("For the top bar, the dashboard and the widget, while one of them is visible. Costs nothing on your plans.", "Pour la barre du haut, le tableau de bord et le widget, quand l'un d'eux est visible. Ne consomme pas tes abonnements."))}
       {field(L("Last reading", "Dernière lecture"), (
         <span className="row gap">
           {AGENT_IDS.map((id) => <span key={id} className="row gap small muted"><AgentMark agent={id} size={18} /> {info[id]?.limits_at ? timeAgo(info[id].limits_at, lang) : t("quotaNone")}</span>)}
@@ -720,14 +737,13 @@ function AgentColorFields({ s, set, tr, field, def }: { s: Settings; set: Common
   );
 }
 
-function TopBarSection({ s, set, tr, field, def, minutes }: { minutes?: number; s: Settings; set: Common["set"]; tr: (x: Txt) => string; field: (label: Txt, control: ReactNode, help?: Txt) => ReactNode; def?: TopBar }) {
+/** Whether and how the running agents show: for the title bar and for the widget. */
+function AgentFields({ bar, put, tr, field, help }: { bar: TopBar; put: (p: Partial<TopBar>) => void; tr: (x: Txt) => string; field: Field; help: Txt }) {
   const t = useT();
-  const bar = s.top_bar;
-  const put = (p: Partial<TopBar>) => set("top_bar", { ...bar, ...p });
   const flip = (list: string[], x: string, on: boolean) => (on ? [...list, x] : list.filter((y) => y !== x));
   const name = (x: string): Txt => ({ en: x, fr: x });
   const sw = (label: string, checked: boolean, onChange: (on: boolean) => void) => <input type="checkbox" className="switch" aria-label={label} checked={checked} onChange={(e) => onChange(e.target.checked)} />;
-  const toggle = (k: "agents" | "overlap" | "quotas", label: Txt, help?: Txt) => field(label, sw(tr(label), bar[k], (on) => put({ [k]: on })), help);
+  const toggle = (k: "agents" | "overlap", label: Txt, help?: Txt) => field(label, sw(tr(label), bar[k], (on) => put({ [k]: on })), help);
   // each choice shows what it gives in the bar
   const looks = <K extends "display" | "shape" | "motion">(k: K, label: Txt, options: [TopBar[K], Txt][], sample: (b: TopBar) => ReactNode) => field(label, (
     <div className="looks" role="group" aria-label={tr(label)}>
@@ -737,15 +753,8 @@ function TopBarSection({ s, set, tr, field, def, minutes }: { minutes?: number; 
   const dots = (b: TopBar) => <AgentDots sessions={FEW} bar={{ ...b, states: ["working", "idle"] }} />;
   return (
     <>
-      <h2>{tr(L("Top bar", "Barre du haut"))}</h2>
-      <div className="bar-preview" aria-label={tr(L("Preview", "Aperçu"))}>
-        <span className="muted small">{tr(L("Preview", "Aperçu"))}</span>
-        {bar.quotas && <QuotaTicker bar={bar} />}
-        {bar.agents && <span className="tb-text"><AgentDots sessions={SAMPLE} bar={bar} /></span>}
-      </div>
-
       <h3>{tr(L("Agents", "Agents"))}</h3>
-      {toggle("agents", L("Show the agents", "Afficher les agents"), L("One color per state, chosen in Appearance. Click them for the list.", "Une couleur par état, à choisir dans Apparence. Un clic ouvre la liste."))}
+      {toggle("agents", L("Show the agents", "Afficher les agents"), help)}
       {bar.agents && (
         <>
           {looks("display", L("Display", "Affichage"), [["each", L("One per agent", "Un par agent")], ["both", L("With the number", "Avec le nombre")], ["count", L("Number only", "Nombre seul")], ["meter", L("Single bar", "Barre unique")]], dots)}
@@ -757,19 +766,88 @@ function TopBarSection({ s, set, tr, field, def, minutes }: { minutes?: number; 
           ))}</Fragment>)}
         </>
       )}
+    </>
+  );
+}
+
+/** One AI at a time or all of them: for the title bar and for the widget. */
+function QuotaTurns({ bar, put, tr, field, def }: { bar: TopBar; put: (p: Partial<TopBar>) => void; tr: (x: Txt) => string; field: Field; def?: TopBar }) {
+  const one = L("One AI at a time", "Une IA à la fois");
+  const every = L("Change every", "Changer toutes les");
+  return (
+    <>
+      {field(one, <input type="checkbox" className="switch" aria-label={tr(one)} checked={bar.quota_rotate} onChange={(e) => put({ quota_rotate: e.target.checked })} />, L("They take turns; hovering pauses. Off: all side by side; when room is short, the names go first, then the dates.", "Elles s'affichent à tour de rôle, en pause au survol. Désactivé : toutes côte à côte, et si la place manque les noms disparaissent, puis les dates."))}
+      {bar.quota_rotate && field(every, <Slider value={bar.quota_seconds} def={def?.quota_seconds ?? 10} min={2} max={60} unit="s" label={tr(every)} resetLabel={tr(L("Default", "Par défaut"))} onChange={(quota_seconds) => put({ quota_seconds })} />)}
+    </>
+  );
+}
+
+/** What the title bar or the widget shows, with sample agents. */
+function BarPreview({ bar, tr }: { bar: TopBar; tr: (x: Txt) => string }) {
+  return (
+    <div className="bar-preview" aria-label={tr(L("Preview", "Aperçu"))}>
+      <span className="muted small">{tr(L("Preview", "Aperçu"))}</span>
+      {bar.quotas && <QuotaTicker bar={bar} />}
+      {bar.agents && <span className="tb-text"><AgentDots sessions={SAMPLE} bar={bar} /></span>}
+    </div>
+  );
+}
+
+function TopBarSection({ s, set, tr, field, def, minutes }: { minutes?: number; s: Settings; set: Common["set"]; tr: (x: Txt) => string; field: Field; def?: TopBar }) {
+  const bar = s.top_bar;
+  const put = (p: Partial<TopBar>) => set("top_bar", { ...bar, ...p });
+  const show = L("Show the quotas", "Afficher les quotas");
+  return (
+    <>
+      <h2>{tr(L("Top bar", "Barre du haut"))}</h2>
+      <BarPreview bar={bar} tr={tr} />
+      <AgentFields bar={bar} put={put} tr={tr} field={field} help={L("One color per state, chosen in Appearance. Click them for the list.", "Une couleur par état, à choisir dans Apparence. Un clic ouvre la liste.")} />
 
       <h3>{tr(L("AI quotas", "Quotas des IA"))}</h3>
-      {toggle("quotas", L("Show the quotas", "Afficher les quotas"))}
+      {field(show, <input type="checkbox" className="switch" aria-label={tr(show)} checked={bar.quotas} onChange={(e) => put({ quotas: e.target.checked })} />)}
       {bar.quotas && (
         <>
           <QuotaRefresh s={s} set={set} tr={tr} field={field} def={minutes} />
           <BubbleSize size={bar.quota_size} even={bar.quota_even} def={def?.quota_size} tr={tr} field={field} onChange={(quota_size, quota_even) => put({ quota_size, quota_even })} />
-          {field(L("One AI at a time", "Une IA à la fois"), sw(tr(L("One AI at a time", "Une IA à la fois")), bar.quota_rotate, (on) => put({ quota_rotate: on })), L("They take turns; hovering pauses. Off: all side by side; when room is short, the names go first, then the dates.", "Elles s'affichent à tour de rôle, en pause au survol. Désactivé : toutes côte à côte, et si la place manque les noms disparaissent, puis les dates."))}
-          {bar.quota_rotate && field(L("Change every", "Changer toutes les"), <Slider value={bar.quota_seconds} def={def?.quota_seconds ?? 10} min={2} max={60} unit="s" label={tr(L("Change every", "Changer toutes les"))} resetLabel={tr(L("Default", "Par défaut"))} onChange={(quota_seconds) => put({ quota_seconds })} />)}
+          <QuotaTurns bar={bar} put={put} tr={tr} field={field} def={def} />
           <QuotaFields bar={bar} put={put} tr={tr} field={field} />
         </>
       )}
       {def && <div className="row"><button className="btn" onClick={() => set("top_bar", def)}><RotateCcw size={14} /> {tr(L("Back to defaults", "Rétablir les valeurs par défaut"))}</button></div>}
+    </>
+  );
+}
+
+function WidgetSection({ s, set, tr, field, toggle, def, minutes }: { minutes?: number; s: Settings; set: Common["set"]; tr: (x: Txt) => string; field: Field; toggle: Common["toggle"]; def?: TopBar }) {
+  const bar = s.widget_linked ? s.top_bar : s.widget_bar;
+  const put = (p: Partial<TopBar>) => set({ widget_bar: { ...s.widget_bar, ...p } });
+  const show = L("Show the quotas", "Afficher les quotas");
+  return (
+    <>
+      <h2>{tr(L("Widget", "Widget"))}</h2>
+      <BarPreview bar={bar} tr={tr} />
+      {toggle("widget", L("Show on the taskbar", "Afficher sur la barre des tâches"), L("The quotas and the agents stay in view over the Windows taskbar, even with Hubkeep closed to the tray. Drag it by its left edge.", "Les quotas et les agents restent visibles sur la barre des tâches Windows, même quand Hubkeep est rangé dans la zone de notification. Déplace-le par son bord gauche."))}
+      {s.widget && (
+        <>
+          {toggle("widget_linked", L("Same as the top bar", "Lier à la barre du haut"), L("What it shows and its look then follow the Top bar section.", "Son contenu et son style suivent alors la section Barre du haut."))}
+          <QuotaRefresh s={s} set={set} tr={tr} field={field} def={minutes} />
+          {!s.widget_linked && (
+            <>
+              <AgentFields bar={bar} put={put} tr={tr} field={field} help={L("Click them for the dashboard.", "Un clic ouvre le tableau de bord.")} />
+              <h3>{tr(L("AI quotas", "Quotas des IA"))}</h3>
+              {field(show, <input type="checkbox" className="switch" aria-label={tr(show)} checked={bar.quotas} onChange={(e) => put({ quotas: e.target.checked })} />)}
+              {bar.quotas && (
+                <>
+                  <BubbleSize size={bar.quota_size} even={bar.quota_even} def={def?.quota_size} tr={tr} field={field} onChange={(quota_size, quota_even) => put({ quota_size, quota_even })} />
+                  <QuotaTurns bar={bar} put={put} tr={tr} field={field} def={def} />
+                  <QuotaFields bar={bar} put={put} tr={tr} field={field} />
+                </>
+              )}
+              {def && <div className="row"><button className="btn" onClick={() => set({ widget_bar: def })}><RotateCcw size={14} /> {tr(L("Back to defaults", "Rétablir les valeurs par défaut"))}</button></div>}
+            </>
+          )}
+        </>
+      )}
     </>
   );
 }

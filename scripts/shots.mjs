@@ -7,7 +7,7 @@ const out = process.argv[2] ?? "shots";
 const port = process.argv[3] ?? "9224";
 mkdirSync(out, { recursive: true });
 const targets = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
-const page = targets.find((t) => t.type === "page");
+const page = targets.find((t) => t.type === "page" && !t.url.endsWith("#widget"));
 const ws = new WebSocket(page.webSocketDebuggerUrl);
 await new Promise((r) => ws.addEventListener("open", r));
 let id = 0;
