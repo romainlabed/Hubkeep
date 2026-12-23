@@ -1,6 +1,7 @@
 //! The three coding agents Hubkeep can talk to without a terminal, each through its own JSON-lines protocol:
 //! Claude Code (`claude -p`, stream-json), Codex (`codex app-server`) and Antigravity (`agy acp`, Agent Client Protocol).
 //! Everything here only translates messages, to and from one common form; `convo` runs the processes.
+use crate::servers;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 
@@ -30,6 +31,7 @@ pub struct Start {
     pub mode: String, // ask | edits | auto | plan | study (reads only, leaves no trace)
     pub probe: bool,  // only ask for the models and the limits, no conversation
     pub tools_url: String, // the orchestrator's MCP server; it then only reads files
+    pub mcp_off: Vec<String>, // MCP servers kept from this conversation
 }
 
 /// A file sent with a message.
@@ -341,6 +343,8 @@ impl Proto {
             a.extend(["--strict-mcp-config".into(), "--no-session-persistence".into()]);
         } else if !s.tools_url.is_empty() {
             a.push("--strict-mcp-config".into());
+        } else if !s.mcp_off.is_empty() {
+            a.extend(["--settings".into(), servers::claude_settings(&s.mcp_off).to_string()]);
         }
         a
     }
@@ -651,9 +655,14 @@ impl Proto {
                         if !s.model.is_empty() {
                             q["model"] = json!(s.model);
                         }
+                        let mut own = Map::new();
                         if !s.tools_url.is_empty() {
                             q["sandbox"] = json!("read-only");
-                            q["config"] = json!({"mcp_servers": {CANVAS: {"url": s.tools_url}}});
+                            own.insert(CANVAS.into(), json!({"url": s.tools_url}));
+                        }
+                        own.extend(s.mcp_off.iter().map(|n| (n.clone(), json!({"enabled": false}))));
+                        if !own.is_empty() {
+                            q["config"] = json!({"mcp_servers": own});
                         }
                         let method = if s.resume { "thread/resume" } else { "thread/start" };
                         if s.resume {
@@ -920,6 +929,20 @@ mod tests {
         assert!(matches!(p.read(&json!({"type":"result","subtype":"error_during_execution","is_error":true}))[..], [Out::Done(None)]));
         p.prompt("x", &[]);
         assert!(matches!(&p.read(&json!({"type":"result","is_error":true,"result":"Not logged in"}))[..], [Out::Done(Some(e))] if e == "Not logged in"));
+    }
+
+    #[test]
+    fn keeps_servers_from_a_conversation() {
+        let start = |agent: &str| Start { agent: agent.into(), mode: "edits".into(), mcp_off: vec!["a".into()], ..Default::default() };
+        let args = Proto::new(start("claude")).args().join(" ");
+        assert!(args.ends_with(r#"--settings {"deniedMcpServers":[{"serverName":"a"}]}"#), "{args}");
+        assert!(!proto("claude").args().contains(&"--settings".to_string()));
+        for resume in [false, true] {
+            let mut p = Proto::new(Start { resume, ..start("codex") });
+            p.hello();
+            let out = p.read(&json!({"id": 1, "result": {}}));
+            assert!(out.iter().any(|o| matches!(o, Out::Write(v) if v["params"]["config"]["mcp_servers"]["a"]["enabled"] == false)), "{out:?}");
+        }
     }
 
     #[test]

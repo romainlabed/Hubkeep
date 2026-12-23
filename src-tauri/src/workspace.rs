@@ -504,6 +504,7 @@ fn run(state: &Shared, me: i64, name: &str, a: &Value) -> anyhow::Result<Value> 
                 effort: String::new(),
                 mode: if read_only { "ask".into() } else { state.settings().chat_mode },
                 branch: branch.map(String::from),
+                mcp: Value::Null,
                 role: "",
                 parent: Some(me),
             })?;
