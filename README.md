@@ -51,7 +51,7 @@ Everything stays on your machine: a local SQLite database and a local server on 
 ### A workspace per project
 Open a project on an infinite canvas: agent chats, real terminals, backlog, charts, README and notes, side by side. Drag them, resize them one by one or together, zoom out to see everything. Group them into **scenes** (a dashboard, a review…) and jump from one to the next. Keep several workspaces per project, and save any of them as a template for the next one.
 
-Then ask the **orchestrator** at the bottom: it adds the modules and scenes you describe, on live data, and runs agents for you, each in its own worktree. It acts without asking first, so everything it does is in its journal, and one button stops it with all its agents.
+Then ask the **orchestrator** at the bottom: it adds the modules and scenes you describe, on live data, and runs agents for you, each in its own worktree. On the workspace it acts without asking first, so everything it does is in its journal, and one button stops it with all its agents. Unfolded, it is a chat you can resize, with your MCP servers and slash commands.
 
 </td>
 <td width="50%"><img src="docs/media/workspace.gif" alt="A project's workspace: moving a module, then the orchestrator that built it"></td>
@@ -169,7 +169,7 @@ flowchart LR
 2. **MCP lets agents act.** `POST /mcp` is an MCP server (streamable HTTP). Agents use it to report their task, read the backlog, claim and comment on tickets, and message you. You choose which tools they get.
 3. **The assistant only reads.** For each ticket Hubkeep starts the tool you chose in the project's folder, hidden, with reading as its only permission. It answers with the ticket and its plan, and Hubkeep writes them itself.
 4. **Chat runs the official command-line tools.** Hubkeep starts `claude`, `codex` and `agy` in WSL, hidden, with the account you signed in with there. It never reads or stores their credentials, and conversations use your own plan as they would in a terminal. Quitting Hubkeep stops them (it asks first when one is at work); send a message to carry on later.
-5. **The orchestrator has its own tools.** Only its conversation gets them, through a separate local MCP address: modules, data queries, agents. It can read the project but not change its files; the agents it starts can, in their own worktree, and cannot start others. **Settings → Agents** limits how many work at once (3 by default). A module it writes in HTML runs in an isolated frame, without the network, the app or your files: it only receives the data it asked for.
+5. **The orchestrator has its own tools.** Only its conversation gets them, through a separate local MCP address: modules, data queries, agents. Its built-in tools can read the project but not change its files; your other MCP servers ask before they act, as in any chat (Hubkeep's own is left out, its tools are already there). The agents it starts can, in their own worktree, and cannot start others. **Settings → Agents** limits how many work at once (3 by default). A module it writes in HTML runs in an isolated frame, without the network, the app or your files: it only receives the data it asked for.
 
 Agents usually run in WSL. With WSL `networkingMode=mirrored` (in `%UserProfile%\.wslconfig`), `127.0.0.1` reaches Windows directly.
 

@@ -1379,16 +1379,23 @@ button.heat-cell { cursor: pointer; }
 
 .orchestrator { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); width: min(720px, calc(100% - 420px)); min-width: 420px; display: flex; flex-direction: column; cursor: default; user-select: text; z-index: 5;
   background: color-mix(in srgb, var(--surface) 92%, transparent); backdrop-filter: blur(18px); border: 1px solid var(--border-strong); border-radius: 16px; box-shadow: var(--shadow-lg); }
+.orchestrator.open { width: min(var(--orch-w, max(min(960px, calc(100% - 420px)), 560px)), calc(100% - 24px)); min-width: min(420px, calc(100% - 24px)); height: min(max(var(--orch-h, 75%), 280px), calc(100% - 28px)); }
+.orchestrator.open > .composer { margin-top: auto; }
+.orchestrator > .edge { z-index: 1; border-radius: 6px; }
 .orchestrator > header { display: flex; align-items: center; gap: 4px; padding: 5px 8px 3px 12px; }
 .orch-title { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; border: 0; background: transparent; padding: 3px 0; cursor: pointer; text-align: left; white-space: nowrap; }
 .orch-title > svg { color: var(--accent-text); flex-shrink: 0; }
 .orchestrator .icon-btn.on { background: var(--accent-soft); color: var(--accent-text); }
 .orchestrator > .composer { width: calc(100% - 16px); }
-.orch-talk { height: min(56vh, 560px); display: flex; flex-direction: column; }
+.orch-talk { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.orch-talk .convo { overflow: visible; } /* the slash menu goes over its edge */
+.orch-talk.folded, .orch-talk.folded .convo { flex: none; }
+.orch-talk.folded .composer { width: calc(100% - 16px); }
 .orch-talk[hidden] { display: none; }
 .orch-talk .convo-head { display: none; }
 .orch-talk .convo-log { padding: 8px 18px 14px; font-size: 0.88em; }
-.orch-log { list-style: none; margin: 0; padding: 4px 14px 12px; height: min(56vh, 560px); overflow: auto; }
+.orch-talk .infobar { flex-wrap: wrap; }
+.orch-log { list-style: none; margin: 0; padding: 4px 14px 12px; flex: 1; min-height: 0; overflow: auto; }
 .orch-log li { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 0.92em; }
 .template-list { display: flex; flex-direction: column; gap: 6px; }
 .template-list [role="radio"] { flex: 1; display: flex; align-items: baseline; gap: 10px; padding: 9px 12px; border: 1px solid var(--border-strong); border-radius: 10px; background: transparent; cursor: pointer; text-align: left; }

@@ -79,7 +79,8 @@ export function ProjectServers({ projectId }: { projectId: number }) {
 export type McpChoice = Record<string, boolean>;
 
 /** The servers of one conversation: `value` only holds what differs from the project. */
-export function McpPicker({ agent, project, value, onChange }: { agent: AgentId; project: number | null; value: McpChoice; onChange: (v: McpChoice) => void }) {
+/** `hide`: a server this conversation never has. */
+export function McpPicker({ agent, project, hide, value, onChange }: { agent: AgentId; project: number | null; hide?: string; value: McpChoice; onChange: (v: McpChoice) => void }) {
   const t = useT();
   const btn = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
@@ -99,7 +100,7 @@ export function McpPicker({ agent, project, value, onChange }: { agent: AgentId;
     return () => window.removeEventListener("keydown", k);
   }, [open]);
   const close = useCallback(() => setOpen(false), []);
-  const mine = list?.filter((s) => s.agents.includes(agent)) ?? [];
+  const mine = list?.filter((s) => s.name !== hide && s.agents.includes(agent)) ?? [];
   const fixed = agent === "antigravity"; // no way to choose per conversation
   const isOn = (s: ProjectServer) => s.active.includes(agent) && (fixed || (value[s.name] ?? s.on));
   const set = (s: ProjectServer, on: boolean) => {

@@ -10,6 +10,8 @@ const MAX_OUTPUT: usize = 20_000;
 
 /// Name under which the orchestrator knows Hubkeep's workspace tools.
 pub const CANVAS: &str = "canvas";
+/// Name of Hubkeep's own server among the user's: its tools are part of the workspace ones.
+pub const HUB: &str = "hubkeep";
 
 /// Program to run in WSL.
 pub fn program(agent: &str) -> &'static str {
@@ -404,8 +406,6 @@ impl Proto {
         }
         if s.mode == "study" {
             a.extend(["--strict-mcp-config".into(), "--no-session-persistence".into()]);
-        } else if !s.tools_url.is_empty() {
-            a.push("--strict-mcp-config".into());
         } else if !s.mcp_off.is_empty() {
             a.extend(["--settings".into(), servers::claude_settings(&s.mcp_off).to_string()]);
         }
@@ -1050,6 +1050,24 @@ mod tests {
             let out = p.read(&json!({"id": 1, "result": {}}));
             assert!(out.iter().any(|o| matches!(o, Out::Write(v) if v["params"]["config"]["mcp_servers"]["a"]["enabled"] == false)), "{out:?}");
         }
+    }
+
+    #[test]
+    fn gives_the_orchestrator_the_user_servers() {
+        let start = |agent: &str| Start { agent: agent.into(), mode: "ask".into(), tools_url: "http://x/canvas/k".into(), mcp_off: vec!["a".into()], ..Default::default() };
+        let a = Proto::new(start("claude")).args();
+        let after = |k: &str| a[a.iter().position(|x| x == k).unwrap() + 1].clone();
+        assert!(!a.contains(&"--strict-mcp-config".to_string()), "{a:?}");
+        assert!(after("--mcp-config").contains(CANVAS) && after("--settings").contains(r#"{"serverName":"a"}"#), "{a:?}");
+        assert_eq!((after("--tools").as_str(), after("--allowedTools").as_str()), ("Read,Grep,Glob", "mcp__canvas"));
+        let mut p = Proto::new(start("codex"));
+        p.hello();
+        let q = p.read(&json!({"id":1,"result":{}})).into_iter().find_map(|o| match o { Out::Write(w) if w["method"] == "thread/start" => Some(w["params"].clone()), _ => None }).unwrap();
+        assert_eq!((&q["sandbox"], &q["config"]["mcp_servers"]["a"]["enabled"]), (&json!("read-only"), &json!(false)));
+        assert_eq!(q["config"]["mcp_servers"][CANVAS]["url"], "http://x/canvas/k");
+        let mut p = Proto::new(start("antigravity"));
+        p.hello();
+        assert!(p.read(&json!({"id":1,"result":{}})).iter().any(|o| matches!(o, Out::Write(w) if w["params"]["mcpServers"][0]["name"] == CANVAS)));
     }
 
     #[test]
