@@ -21,6 +21,7 @@ pub struct Settings {
     pub top_bar: TopBar,
     pub dashboard_bar: TopBar, // the dashboard's quotas: only its quota fields count
     pub dashboard_linked: bool, // it follows top_bar instead
+    pub chat_bar: ChatBar,
     pub quota_refresh_min: u32, // how often the quotas are read again
     // General
     pub close_to_tray: bool,
@@ -82,6 +83,7 @@ impl Default for Settings {
             top_bar: TopBar::default(),
             dashboard_bar: TopBar { quota_style: "fill".into(), quota_reset: true, ..TopBar::default() },
             dashboard_linked: false,
+            chat_bar: ChatBar::default(),
             quota_refresh_min: 5,
             close_to_tray: true,
             autostart: false,
@@ -149,6 +151,8 @@ pub struct TopBar {
     pub quota_reset: bool,
     pub quota_rotate: bool, // one AI at a time
     pub quota_seconds: u32,
+    pub quota_size: u32,  // height of the bubbles in the title bar, in pixels
+    pub quota_even: bool, // all as wide
 }
 
 impl Default for TopBar {
@@ -170,6 +174,52 @@ impl Default for TopBar {
             quota_reset: false,
             quota_rotate: true,
             quota_seconds: 10,
+            quota_size: 22,
+            quota_even: true,
+        }
+    }
+}
+
+/// What the bar under a conversation shows, in order.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ChatBar {
+    pub items: Vec<BarItem>,
+    pub size: u32,  // height of the bubbles, in pixels
+    pub even: bool, // all as wide
+}
+
+/// One element of it, with a look of its own.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BarItem {
+    pub id: String,     // agent | branch | context | time | tokens | cost | quotas
+    pub side: String,   // left | right | off
+    pub bubble: String, // soft | full | outline | none
+    pub color: String,  // empty: that of the AI, or of the level for context and quotas
+    pub gauge: String,  // context and quotas: as TopBar's quota_style
+    pub icon: bool,
+    pub words: bool, // what the value is; for the agent, its model
+    pub join: bool,  // stuck to the next one
+    pub reset: bool, // quotas: when they start again
+}
+
+impl Default for BarItem {
+    fn default() -> Self {
+        Self { id: String::new(), side: "left".into(), bubble: "soft".into(), color: String::new(), gauge: "fill".into(), icon: true, words: true, join: false, reset: true }
+    }
+}
+
+impl Default for ChatBar {
+    fn default() -> Self {
+        let item = |id: &str, side: &str, words| BarItem { id: id.into(), side: side.into(), words, ..Default::default() };
+        Self {
+            items: vec![
+                item("agent", "left", true), item("branch", "left", false), item("context", "left", true), item("time", "left", false),
+                item("tokens", "left", true), item("cost", "left", false), item("quotas", "right", true),
+            ],
+            size: 22,
+            even: true,
         }
     }
 }
@@ -224,6 +274,8 @@ mod tests {
         assert!(!s.dashboard_linked && s.dashboard_bar.quota_style == "fill" && s.dashboard_bar.quota_agents.len() == 3);
         let some: Settings = serde_json::from_value(serde_json::json!({"top_bar": {"shape": "bar"}})).unwrap();
         assert!(some.top_bar.shape == "bar" && some.top_bar.quota_seconds == 10 && some.top_bar.overlap);
+        let some: Settings = serde_json::from_value(serde_json::json!({"chat_bar": {"items": [{"id": "cost", "side": "off"}]}})).unwrap();
+        assert!(some.chat_bar.items.len() == 1 && some.chat_bar.size == 22 && some.top_bar.quota_size == 22 && some.chat_bar.items[0].bubble == "soft" && s.chat_bar.items.len() == 7);
         assert_eq!(s.agent_colors["working"], "#3b82f6");
         std::fs::write(&p, serde_json::json!({"top_bar": {"colors": {"working": "#ff0000"}}}).to_string()).unwrap();
         assert_eq!(Settings::load(&p).agent_colors["working"], "#ff0000", "the user's own choice moves along");

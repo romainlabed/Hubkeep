@@ -18,7 +18,18 @@ export type TopBar = {
   quota_reset: boolean;
   quota_rotate: boolean;
   quota_seconds: number;
+  quota_size: number;
+  quota_even: boolean;
 };
+export type ChatBarId = "agent" | "branch" | "context" | "time" | "tokens" | "cost" | "quotas";
+/** One element of the bar under a conversation. `color`: "" = that of the AI, or of the level for a gauge. `join`: stuck to the next one. */
+export type ChatBarItem = {
+  id: ChatBarId; side: "left" | "right" | "off";
+  bubble: "soft" | "full" | "outline" | "none"; color: string; gauge: TopBar["quota_style"];
+  icon: boolean; words: boolean; join: boolean; reset: boolean;
+};
+/** `items` in order; `size`: height of the bubbles; `even`: all as wide. */
+export type ChatBar = { items: ChatBarItem[]; size: number; even: boolean };
 export type Settings = {
   theme: "system" | "light" | "dark";
   accent: string;
@@ -29,6 +40,7 @@ export type Settings = {
   top_bar: TopBar;
   dashboard_bar: TopBar; // only its quota_* fields and `quotas`
   dashboard_linked: boolean; // the dashboard follows top_bar instead
+  chat_bar: ChatBar;
   quota_refresh_min: number;
   close_to_tray: boolean;
   autostart: boolean;

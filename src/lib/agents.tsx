@@ -1,6 +1,6 @@
 import { listen } from "@tauri-apps/api/event";
 import { RotateCcw } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { duration } from "./format";
 import { api, type AgentId, type AgentInfo, type Limit, type TopBar } from "./api";
 import { useLang, useT, type Key, type Lang } from "./i18n";
@@ -92,10 +92,30 @@ export function defaultsOf(info: AgentInfo | undefined, model = ""): { model?: s
 }
 
 /** Share used, as a ring in a bubble: green, then amber, then red when little is left. */
-export function UsePill({ value, title, look = "ring", children }: { value: number; title?: string; look?: TopBar["quota_style"]; children: React.ReactNode }) {
+const snap = (px: number) => Math.round(px * devicePixelRatio) / devicePixelRatio;
+/** Size of the bubbles of a bar. Whole pixels of the screen: with a Windows zoom, equal gaps would otherwise differ by one. */
+export const bubbles = (size: number, even: boolean) => ({ style: { "--h": `${snap(size)}px`, "--gap": `${snap(5)}px` } as React.CSSProperties, "data-even": even || undefined });
+/** The same for the width of one bubble, which comes from its text. */
+export function useWhole() {
+  const ref = useRef<HTMLSpanElement>(null);
+  const fit = useCallback(() => {
+    const e = ref.current;
+    if (!e) return;
+    e.style.width = "";
+    const w = parseFloat(getComputedStyle(e).width); // not touched by the zoom of a canvas
+    if (w) e.style.width = `${Math.ceil(w * devicePixelRatio - 0.05) / devicePixelRatio}px`;
+  }, []);
+  useLayoutEffect(fit);
+  useEffect(() => { window.addEventListener("resize", fit); return () => window.removeEventListener("resize", fit); }, [fit]);
+  return ref;
+}
+
+/** `color`: instead of green; orange and red stay, they are a warning. */
+export function UsePill({ value, title, look = "ring", className = "", color, children }: { value: number; title?: string; look?: TopBar["quota_style"]; className?: string; color?: string; children: React.ReactNode }) {
   const n = Math.min(100, Math.max(0, Math.round(value)));
+  const ref = useWhole();
   return (
-    <span className={`use-pill look-${look} ${n >= 85 ? "bad" : n >= 60 ? "warn" : ""}`} style={{ "--v": n } as React.CSSProperties} title={title}>
+    <span ref={ref} className={`use-pill look-${look} ${className} ${n >= 85 ? "bad" : n >= 60 ? "warn" : ""}`} style={{ "--v": n, ...(color && n < 60 ? { "--use": color, "--use-2": color } : {}) } as React.CSSProperties} title={title}>
       {look === "blocks" ? <i className="use-blocks" aria-hidden>{[0, 1, 2, 3, 4].map((i) => <i key={i} className={n > i * 20 ? "on" : ""} />)}</i>
         : look !== "fill" && look !== "text" && <i className={look === "bar" ? "use-bar" : "ring"} aria-hidden />}
       <b>{n} %</b><small>{children}</small>
@@ -104,7 +124,7 @@ export function UsePill({ value, title, look = "ring", children }: { value: numb
 }
 
 /** One limit of a plan: share used, window, and when it starts again. */
-export function LimitPill({ l, look, reset: showReset = true }: { l: Limit; look?: TopBar["quota_style"]; reset?: boolean }) {
+export function LimitPill({ l, look, reset: showReset = true, words = true, ...pill }: { l: Limit; look?: TopBar["quota_style"]; reset?: boolean; words?: boolean; className?: string; color?: string }) {
   const t = useT();
   const lang = useLang();
   const [, tick] = useState(0);
@@ -112,8 +132,8 @@ export function LimitPill({ l, look, reset: showReset = true }: { l: Limit; look
   const used = usedNow(l);
   const reset = used > 0 && resetTime(l, lang);
   return (
-    <UsePill value={used} look={look} title={[l.name, reset && t("iReset", { d: resetTime(l, lang, true)! })].filter(Boolean).join(" · ")}>
-      {windowName(l, lang)}{showReset && reset && <span className="reset"><RotateCcw size={12} aria-label={t("iReset", { d: "" })} />{reset}</span>}
+    <UsePill {...pill} value={used} look={look} title={[l.name, reset && t("iReset", { d: resetTime(l, lang, true)! })].filter(Boolean).join(" · ")}>
+      {words && windowName(l, lang)}{showReset && reset && <span className="reset"><RotateCcw size={12} aria-label={t("iReset", { d: "" })} />{reset}</span>}
     </UsePill>
   );
 }

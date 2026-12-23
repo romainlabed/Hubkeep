@@ -1,18 +1,19 @@
 import { getVersion } from "@tauri-apps/api/app";
 import { openPath, openUrl } from "@tauri-apps/plugin-opener";
 import { check } from "@tauri-apps/plugin-updater";
-import { Bell, Bot, CheckCircle2, Copy, Download, GripVertical, Info, LayoutDashboard, Monitor, Network, Moon, NotebookText, PanelTop, Pipette, Palette, Plug, Plus, RotateCcw, Sun, TerminalSquare, X, XCircle, Zap } from "lucide-react";
+import { Bell, Bot, CheckCircle2, ChevronDown, ChevronRight, Copy, Download, GripVertical, Info, LayoutDashboard, MessagesSquare, Monitor, Network, Moon, NotebookText, PanelTop, Pipette, Palette, Plug, Plus, RotateCcw, Sun, TerminalSquare, X, XCircle, Zap } from "lucide-react";
 import { Fragment, ReactNode, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { Select, ShortcutRecorder, Slider, toast } from "../components/controls";
 import { installUpdate } from "../components/UpdateBanner";
 import { AgentDots, BAR_STATES, QuotaItem, QuotaTicker } from "../components/TopBar";
 import { ErrorLine, Spinner, StateBadge } from "../components/ui";
 import { AGENT_IDS, AgentMark, AGENTS, problemKind, refreshAgents, refreshStale, useAgents, UsePill } from "../lib/agents";
-import { api, type AgentColors, type Integration, type Session, type Settings, type TopBar } from "../lib/api";
+import { api, type AgentColors, type ChatBar, type ChatBarId, type ChatBarItem, type Integration, type Session, type Settings, type TopBar } from "../lib/api";
 import { useAction } from "../lib/hooks";
 import { timeAgo } from "../lib/format";
 import { useLang, useT } from "../lib/i18n";
-import { Choices, Problem } from "./Chat";
+import { Choices, InfoBar, Problem } from "./Chat";
 
 // Settings carry many labels; they live here as [en, fr] to keep i18n.ts readable.
 const L = (en: string, fr: string) => ({ en, fr });
@@ -22,6 +23,7 @@ const SECTIONS: [string, ReactNode, Txt][] = [
   ["appearance", <Palette size={16} />, L("Appearance", "Apparence")],
   ["topbar", <PanelTop size={16} />, L("Top bar", "Barre du haut")],
   ["dashboard", <LayoutDashboard size={16} />, L("Dashboard", "Tableau de bord")],
+  ["chat", <MessagesSquare size={16} />, L("Chat", "Chat")],
   ["general", <Monitor size={16} />, L("General", "Général")],
   ["capture", <Zap size={16} />, L("Quick capture", "Capture rapide")],
   ["integration", <Plug size={16} />, L("Integration", "Intégration")],
@@ -35,6 +37,37 @@ const SECTIONS: [string, ReactNode, Txt][] = [
 ];
 
 const moveTo = <T,>(a: T[], from: number, to: number) => { const b = [...a]; b.splice(to, 0, ...b.splice(from, 1)); return b; };
+
+/** Drag the rows of a `data-rows` list by their grip. Followed with the pointer: Tauri keeps the drag and drop of the browser for itself on Windows. */
+function useReorder<T>(items: T[], save: (items: T[]) => void) {
+  const [live, setLive] = useState<{ items: T[]; at: number } | null>(null);
+  const start = (e: React.PointerEvent, from: number) => {
+    if (e.button) return;
+    const rows = e.currentTarget.closest("[data-rows]")!.children;
+    let now = { items, at: from };
+    const middle = (i: number) => { const b = rows[i].getBoundingClientRect(); return b.top + b.height / 2; };
+    const move = (p: PointerEvent) => {
+      let to = now.at;
+      while (to > 0 && p.clientY < middle(to - 1)) to--;
+      while (to < items.length - 1 && p.clientY > middle(to + 1)) to++;
+      if (to === now.at) return;
+      now = { items: moveTo(now.items, now.at, to), at: to };
+      flushSync(() => setLive(now)); // the next move measures the new places
+    };
+    const end = (p: PointerEvent) => {
+      off.abort();
+      setLive(null);
+      if (p.type === "pointerup" && now.items.some((x, i) => x !== items[i])) save(now.items);
+    };
+    const off = new AbortController();
+    // on the window: a row that changes place in the page would lose a captured pointer
+    window.addEventListener("pointermove", move, off);
+    window.addEventListener("pointerup", end, off);
+    window.addEventListener("pointercancel", end, off);
+    setLive(now);
+  };
+  return { items: live?.items ?? items, at: live?.at, start };
+}
 
 const ACCENTS = ["#7c5cff", "#3b82f6", "#0ea5a4", "#16a34a", "#e11d74", "#f97316"];
 
@@ -66,6 +99,7 @@ export function SettingsPage({ settings, onChange, tab }: { settings: Settings; 
     clearTimeout(timer.current);
     timer.current = window.setTimeout(() => api.saveSettings(next).then(setNotes, (e) => setNotes([String(e)])), 400);
   };
+  const keys = useReorder(s.capture_keys, (k) => set("capture_keys", k));
 
   const field = (label: Txt, control: ReactNode, help?: Txt) => (
     <div className="setting">
@@ -139,6 +173,8 @@ export function SettingsPage({ settings, onChange, tab }: { settings: Settings; 
         {section === "topbar" && <TopBarSection s={s} set={set} tr={tr} field={field} def={defs?.top_bar} minutes={defs?.quota_refresh_min} />}
         {section === "dashboard" && <DashboardSection s={s} set={set} tr={tr} field={field} def={defs?.dashboard_bar} minutes={defs?.quota_refresh_min} />}
 
+        {section === "chat" && <ChatSection s={s} set={set} tr={tr} field={field} def={defs?.chat_bar} />}
+
         {section === "general" && (
           <>
             <h2>{tr(L("General", "Général"))}</h2>
@@ -155,13 +191,12 @@ export function SettingsPage({ settings, onChange, tab }: { settings: Settings; 
             {shortcut("capture_screenshot_shortcut", L("Shortcut with a screenshot", "Raccourci avec capture d'écran"), L("Opens the Windows snipping tool first; the shot is attached. Escape cancels everything.", "Ouvre d'abord l'outil Capture d'écran de Windows ; l'image est jointe. Échap annule tout."))}
             {s.capture_shortcut && s.capture_shortcut === s.capture_screenshot_shortcut && <p className="notice danger">{tr(L("Both shortcuts are the same: only the one without a screenshot works.", "Les deux raccourcis sont identiques : seul celui sans capture d'écran fonctionne."))}</p>}
             {field(L("Then press these keys", "Puis appuyer sur ces touches"), (
-              <div className="key-list">
-                {s.capture_keys.map((k, i) => (
-                  <span key={i} className="key-row" draggable={s.capture_keys.length > 1} onDragStart={(e) => e.dataTransfer.setData("text/key", String(i))}
-                    onDragOver={(e) => e.preventDefault()} onDrop={(e) => { const from = Number(e.dataTransfer.getData("text/key") || NaN); if (!Number.isNaN(from)) set("capture_keys", moveTo(s.capture_keys, from, i)); }}>
+              <div className="key-list" data-rows>
+                {keys.items.map((k, i) => (
+                  <span key={i} className={`key-row ${keys.at === i ? "dragging" : ""}`}>
                     {s.capture_keys.length > 1 && (
                       <button className="grip" title={tr(L("Drag, or use the arrow keys, to reorder", "Glisse, ou utilise les flèches, pour réordonner"))} aria-label={tr(L("Reorder", "Réordonner"))}
-                        onKeyDown={(e) => {
+                        onPointerDown={(e) => keys.start(e, i)} onKeyDown={(e) => {
                           const to = e.key === "ArrowUp" ? i - 1 : e.key === "ArrowDown" ? i + 1 : -1;
                           if (to < 0 || to >= s.capture_keys.length) return;
                           e.preventDefault();
@@ -486,6 +521,18 @@ function QuotaFields({ bar, put, tr, field }: { bar: TopBar; put: (p: Partial<To
   );
 }
 
+/** Size of the bubbles of one bar: the title bar and the chat each have their own. */
+function BubbleSize({ size, even, def, tr, field, onChange }: { size: number; even: boolean; def?: number; tr: (x: Txt) => string; field: Field; onChange: (size: number, even: boolean) => void }) {
+  const height = L("Size of the bubbles", "Taille des bulles");
+  const same = L("Same width", "Même largeur");
+  return (
+    <>
+      {field(height, <Slider value={size} def={def ?? 22} min={18} max={30} unit="px" label={tr(height)} resetLabel={tr(L("Default", "Par défaut"))} onChange={(v) => onChange(v, even)} />, L("For this bar only; text and icons follow.", "Pour cette barre seulement ; le texte et les icônes suivent."))}
+      {field(same, <input type="checkbox" className="switch" aria-label={tr(same)} checked={even} onChange={(e) => onChange(size, e.target.checked)} />, L("A longer text is cut, hover to read it. Off: each bubble fits its text.", "Un texte trop long est coupé, survole-le pour le lire. Désactivé : chaque bulle s'ajuste à son texte."))}
+    </>
+  );
+}
+
 /** How often the quotas are read: one setting, shown wherever quotas are set up. */
 function QuotaRefresh({ s, set, tr, field, def }: { s: Settings; set: Common["set"]; tr: (x: Txt) => string; field: Field; def?: number }) {
   const t = useT();
@@ -539,6 +586,118 @@ function DashboardSection({ s, set, tr, field, def, minutes }: { minutes?: numbe
   );
 }
 
+const BAR_ITEMS: Record<ChatBarId, Txt> = {
+  agent: L("Agent and model", "IA et modèle"), branch: L("Branch", "Branche"), context: L("Context", "Contexte"), time: L("Work time", "Temps de travail"),
+  tokens: L("Tokens", "Tokens"), cost: L("API cost", "Coût API"), quotas: L("Quotas", "Quotas"),
+};
+type BarLook = Omit<ChatBarItem, "id" | "side">;
+const PLAIN: Partial<BarLook> = { bubble: "soft", color: "", icon: true, join: false };
+const usualWords = (id: ChatBarId) => !["branch", "time", "cost"].includes(id);
+/** A look for all of them at once; each can then be changed alone. */
+const PRESETS: [Txt, (id: ChatBarId) => Partial<BarLook>][] = [
+  [L("Bubbles", "Bulles"), (id) => ({ ...PLAIN, words: usualWords(id) })],
+  [L("One color each", "Une couleur chacune"), (id) => ({ ...PLAIN, words: usualWords(id), color: { branch: "#ec4899", time: "#3b82f6", tokens: "#a855f7", cost: "#22b866" }[id as string] ?? "" })],
+  [L("With words", "Avec les mots"), () => ({ ...PLAIN, icon: false, words: true })],
+  [L("Joined", "Accolées"), (id) => ({ ...PLAIN, words: usualWords(id), join: true })],
+  [L("No bubble", "Sans bulle"), (id) => ({ ...PLAIN, words: usualWords(id), bubble: "none" })],
+];
+
+/** The bar under a conversation: each element has its place and its own look. */
+function ChatSection({ s, set, tr, field, def }: { s: Settings; set: Common["set"]; tr: (x: Txt) => string; field: Field; def?: ChatBar }) {
+  const t = useT();
+  const bar = s.chat_bar;
+  const claude = useAgents().claude;
+  const [open, setOpen] = useState<ChatBarId | null>(null);
+  const put = (items: ChatBarItem[], p: Partial<ChatBar> = {}) => set("chat_bar", { ...bar, ...p, items });
+  const sample = (items: ChatBarItem[]) => <InfoBar bar={{ ...bar, items }} info={claude} c={{ agent: "claude", model: "", branch: "feat/chat", context: 64_000, context_window: 200_000 }} total={{ ms: 134_000, tokens: 119_300, cost: 0.32 }} />;
+  const alone = (x: ChatBarItem, p: Partial<BarLook> = {}) => sample([{ ...x, side: "left", ...p }]);
+  const move = (from: number, to: number) => to >= 0 && to < bar.items.length && put(moveTo(bar.items, from, to));
+  const rows = useReorder(bar.items, put);
+  const sure = (items: ChatBarItem[], msg: Txt, p?: Partial<ChatBar>) => { put(items, p); toast(tr(msg), false, { label: t("undo"), run: () => put(bar.items) }); };
+  const more = (x: ChatBarItem) => {
+    const change = (p: Partial<ChatBarItem>) => put(bar.items.map((y) => (y.id === x.id ? { ...y, ...p } : y)));
+    const gauge = x.id === "context" || x.id === "quotas";
+    const looks = <K extends "bubble" | "gauge">(k: K, label: Txt, options: [ChatBarItem[K], Txt][]) => field(label, (
+      <div className="looks" role="group" aria-label={tr(label)}>
+        {options.map(([v, l]) => <button key={v} className={x[k] === v ? "on" : ""} aria-pressed={x[k] === v} onClick={() => change({ [k]: v })}><span className="look-sample" aria-hidden>{alone(x, { [k]: v })}</span>{tr(l)}</button>)}
+      </div>
+    ));
+    const toggle = (k: "icon" | "words" | "join" | "reset", label: Txt, help?: Txt) => field(label, <input type="checkbox" className="switch" aria-label={tr(label)} checked={x[k]} onChange={(e) => change({ [k]: e.target.checked })} />, help);
+    return (
+      <div className="bar-more">
+        {gauge && looks("gauge", L("Gauge", "Jauge"), [["ring", L("Ring", "Anneau")], ["bar", L("Bar", "Barre")], ["fill", L("Filled bubble", "Bulle remplie")], ["blocks", L("Blocks", "Blocs")], ["text", L("Number", "Chiffre")]])}
+        {!(gauge && x.gauge === "fill") && looks("bubble", L("Bubble", "Bulle"), [["soft", L("Soft", "Douce")], ["full", L("Solid", "Pleine")], ["outline", L("Outline", "Contour")], ["none", L("None", "Sans bulle")]])}
+        {field(L("Color", "Couleur"), (
+          <span className="row gap">
+            <button className={`btn small ${x.color ? "ghost" : ""}`} aria-pressed={!x.color} onClick={() => change({ color: "" })}>{tr(L("Automatic", "Automatique"))}</button>
+            <ColorRow label={tr(BAR_ITEMS[x.id])} value={x.color} onPick={(color) => change({ color })} tr={tr} />
+          </span>
+        ), gauge ? L("Orange from 60% and red from 85% stay, as a warning.", "L'orange dès 60 % et le rouge dès 85 % restent, comme alerte.") : L("Automatic: the color of the AI you talk to.", "Automatique : la couleur de l'IA à qui tu parles."))}
+        {!gauge && toggle("icon", x.id === "agent" ? L("Logo", "Logo") : L("Icon", "Icône"))}
+        {toggle("words", x.id === "agent" ? L("Name of the model", "Nom du modèle") : x.id === "quotas" ? L("Length (5 h, 7 d)", "Durée (5 h, 7 j)") : L("In words", "Avec le mot"))}
+        {x.id === "quotas" && toggle("reset", L("When it starts again", "Moment de la remise à zéro"))}
+        {toggle("join", L("Joined to the next one", "Accolé au suivant"), L("They then make one bubble in several parts.", "Ils forment alors une seule bulle en plusieurs parties."))}
+      </div>
+    );
+  };
+  return (
+    <>
+      <h2>{tr(L("Chat", "Chat"))}</h2>
+      <h3>{tr(L("Bar under the conversation", "Barre sous la conversation"))}</h3>
+      <div className="dash-preview" aria-label={tr(L("Preview", "Aperçu"))}>
+        <span className="muted small">{tr(L("Preview", "Aperçu"))}</span>
+        {sample(rows.items)}
+      </div>
+      <BubbleSize size={bar.size} even={bar.even} def={def?.size} tr={tr} field={field} onChange={(size, even) => put(bar.items, { size, even })} />
+      {field(L("Each element", "Chaque élément"), (
+        <div className="bar-items" data-rows>
+          {rows.items.map((x, i) => (
+            <div key={x.id} className={`bar-item ${x.side} ${open === x.id ? "open" : ""} ${rows.at === i ? "dragging" : ""}`}>
+              <div className="bar-head">
+                <button className="grip" title={tr(L("Drag, or use the arrow keys, to reorder", "Glisse, ou utilise les flèches, pour réordonner"))} aria-label={`${tr(BAR_ITEMS[x.id])} : ${tr(L("reorder", "réordonner"))}`}
+                  onPointerDown={(e) => rows.start(e, i)} onKeyDown={(e) => { const step = { ArrowUp: -1, ArrowDown: 1 }[e.key]; if (step) { e.preventDefault(); move(i, i + step); } }}><GripVertical size={14} /></button>
+                <button className="bar-open" aria-expanded={open === x.id} aria-label={`${tr(BAR_ITEMS[x.id])} : ${tr(L("customize", "personnaliser"))}`} onClick={() => setOpen(open === x.id ? null : x.id)}>
+                  {open === x.id ? <ChevronDown size={15} /> : <ChevronRight size={15} />}<b>{tr(BAR_ITEMS[x.id])}</b>{alone(x)}
+                </button>
+                <div className="segmented" role="group" aria-label={tr(BAR_ITEMS[x.id])}>
+                  {([["left", L("Left", "Gauche")], ["right", L("Right", "Droite")], ["off", L("Hidden", "Masqué")]] as const).map(([v, l]) => (
+                    <button key={v} className={x.side === v ? "on" : ""} aria-pressed={x.side === v} onClick={() => put(bar.items.map((y) => (y.id === x.id ? { ...y, side: v } : y)))}>{tr(l)}</button>
+                  ))}
+                </div>
+              </div>
+              {open === x.id && more(x)}
+            </div>
+          ))}
+        </div>
+      ), L("Click one to change its look, drag its handle to move it. It only shows when the agent tells it: no cost for Codex, only the time for Antigravity.", "Clique sur un élément pour changer son style, glisse sa poignée pour le déplacer. Il n'apparaît que si l'agent le donne : pas de coût pour Codex, seulement le temps pour Antigravity."))}
+      <div className="presets">
+        {field(L("All at once", "Tout d'un coup"), (
+          <div className="looks" role="group" aria-label={tr(L("All at once", "Tout d'un coup"))}>
+            {PRESETS.map(([l, look]) => {
+              const next = bar.items.map((x) => ({ ...x, ...look(x.id) }));
+              return <button key={l.en} onClick={() => sure(next, L("Look given to every element", "Style donné à tous les éléments"))}><span className="look-sample" aria-hidden>{sample(next.filter((x) => ["time", "tokens", "cost"].includes(x.id)).map((x) => ({ ...x, side: "left" })))}</span>{tr(l)}</button>;
+            })}
+          </div>
+        ), L("Gives the same look to every element, whatever you had chosen. Places do not change.", "Donne le même style à tous les éléments, à la place de tes choix. Leur position ne change pas."))}
+      </div>
+      {def && <div className="row"><button className="btn" onClick={() => sure(def.items, L("Back to defaults", "Valeurs par défaut rétablies"), def)}><RotateCcw size={14} /> {tr(L("Back to defaults", "Rétablir les valeurs par défaut"))}</button></div>}
+    </>
+  );
+}
+
+/** Colors to click, then a picker for any other. */
+function ColorRow({ label, value, onPick, tr }: { label: string; value: string; onPick: (c: string) => void; tr: (x: Txt) => string }) {
+  const own = !!value && !STATE_COLORS.includes(value);
+  return (
+    <span className="color-row" role="group" aria-label={`${label} : ${tr(L("color", "couleur"))}`}>
+      {STATE_COLORS.map((c) => <button key={c} className={`swatch ${value === c ? "on" : ""}`} style={{ background: c }} aria-label={c} aria-pressed={value === c} onClick={() => onPick(c)} />)}
+      <label className={`swatch custom ${own ? "on" : ""}`} style={own ? { background: value } : undefined} title={tr(L("Another color", "Autre couleur"))}>
+        <Pipette size={12} /><input type="color" value={value || "#000000"} aria-label={`${label} : ${tr(L("another color", "autre couleur"))}`} onChange={(e) => onPick(e.target.value)} />
+      </label>
+    </span>
+  );
+}
+
 /** The color of each state, the same wherever an agent is shown. */
 function AgentColorFields({ s, set, tr, field, def }: { s: Settings; set: Common["set"]; tr: (x: Txt) => string; field: Field; def?: AgentColors }) {
   const t = useT();
@@ -549,16 +708,10 @@ function AgentColorFields({ s, set, tr, field, def }: { s: Settings; set: Common
       <p className="muted small">{tr(L("The same everywhere: top bar, list of agents, sessions, chat and notifications.", "Les mêmes partout : barre du haut, liste des agents, sessions, chat et notifications."))}</p>
       {BAR_STATES.map(([state, key]) => {
         const color = s.agent_colors[state];
-        const own = !STATE_COLORS.includes(color);
         return <Fragment key={state}>{field({ en: t(key), fr: t(key) }, (
           <span className="row gap">
             <StateBadge state={state} />
-            <span className="color-row" role="group" aria-label={`${t(key)} : ${tr(L("color", "couleur"))}`}>
-              {STATE_COLORS.map((c) => <button key={c} className={`swatch ${color === c ? "on" : ""}`} style={{ background: c }} aria-label={c} aria-pressed={color === c} onClick={() => pick(state, c)} />)}
-              <label className={`swatch custom ${own ? "on" : ""}`} style={own ? { background: color } : undefined} title={tr(L("Another color", "Autre couleur"))}>
-                <Pipette size={12} /><input type="color" value={color} aria-label={`${t(key)} : ${tr(L("another color", "autre couleur"))}`} onChange={(e) => pick(state, e.target.value)} />
-              </label>
-            </span>
+            <ColorRow label={t(key)} value={color} onPick={(c) => pick(state, c)} tr={tr} />
           </span>
         ))}</Fragment>;
       })}
@@ -610,6 +763,7 @@ function TopBarSection({ s, set, tr, field, def, minutes }: { minutes?: number; 
       {bar.quotas && (
         <>
           <QuotaRefresh s={s} set={set} tr={tr} field={field} def={minutes} />
+          <BubbleSize size={bar.quota_size} even={bar.quota_even} def={def?.quota_size} tr={tr} field={field} onChange={(quota_size, quota_even) => put({ quota_size, quota_even })} />
           {field(L("One AI at a time", "Une IA à la fois"), sw(tr(L("One AI at a time", "Une IA à la fois")), bar.quota_rotate, (on) => put({ quota_rotate: on })), L("They take turns; hovering pauses. Off: all side by side; when room is short, the names go first, then the dates.", "Elles s'affichent à tour de rôle, en pause au survol. Désactivé : toutes côte à côte, et si la place manque les noms disparaissent, puis les dates."))}
           {bar.quota_rotate && field(L("Change every", "Changer toutes les"), <Slider value={bar.quota_seconds} def={def?.quota_seconds ?? 10} min={2} max={60} unit="s" label={tr(L("Change every", "Changer toutes les"))} resetLabel={tr(L("Default", "Par défaut"))} onChange={(quota_seconds) => put({ quota_seconds })} />)}
           <QuotaFields bar={bar} put={put} tr={tr} field={field} />

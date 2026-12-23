@@ -1,6 +1,6 @@
 import { listen } from "@tauri-apps/api/event";
-import { ArrowUp, Bot, Check, ChevronDown, ChevronRight, Copy, FolderGit2, FolderOpen, GitBranch, Hourglass, Image, Paperclip, RefreshCw, Square, Timer, X } from "lucide-react";
-import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { ArrowUp, Bot, Check, ChevronDown, ChevronRight, CircleDollarSign, Coins, Copy, FolderGit2, FolderOpen, GitBranch, Hourglass, Image, Paperclip, RefreshCw, Square, Timer, X } from "lucide-react";
+import { createContext, Fragment, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useFileDrop } from "../components/Capture";
 import { Select, toast } from "../components/controls";
 import { RichMarkdown } from "../components/Readme";
@@ -8,8 +8,8 @@ import type { Page } from "../components/Shell";
 import { McpPicker, type McpChoice } from "../components/Servers";
 import { useSlashTools } from "../components/slashTools";
 import { Empty, ErrorLine, ProjectLogo, Spinner } from "../components/ui";
-import { api, toUploads, type AgentCommand, type AgentId, type AgentInfo, type Ask, type ChatMode, type Conversation, type ConversationData, type Entry, type Settings, type Upload } from "../lib/api";
-import { AGENT_IDS, AgentLogo, AgentMark, AGENTS, defaultsOf, LimitPill, problemKind, refreshAgents, useAgents, UsePill } from "../lib/agents";
+import { api, toUploads, type AgentCommand, type AgentId, type AgentInfo, type Ask, type ChatBar, type ChatBarItem, type ChatMode, type Conversation, type ConversationData, type Entry, type Settings, type Upload } from "../lib/api";
+import { AGENT_IDS, AgentLogo, AgentMark, AGENTS, bubbles, defaultsOf, LimitPill, problemKind, refreshAgents, useAgents, UsePill, useWhole } from "../lib/agents";
 import { compact, precise, usd } from "../lib/format";
 import { useAction, useLive } from "../lib/hooks";
 import { useLang, useT, type Key, type Lang } from "../lib/i18n";
@@ -98,6 +98,7 @@ export function ConversationView({ id, agents, go, embedded, onInfo, onReset }: 
   embedded?: boolean; onInfo?: (i: { title: string; state: string }) => void; onReset?: () => void;
 }) {
   const t = useT();
+  const bar = useContext(ChatBarContext);
   const { data, error } = useConversation(id);
   const root = useRef<HTMLDivElement>(null);
   useOnScreen(id, root, !!data);
@@ -158,7 +159,7 @@ export function ConversationView({ id, agents, go, embedded, onInfo, onReset }: 
         <Choices agent={c.agent} info={agents[c.agent]} value={choice} onChange={patch} />
         {c.role !== "orchestrator" && <McpPicker agent={c.agent} project={c.project_id} value={JSON.parse(c.mcp)} onChange={(mcp) => patch({ mcp })} />}
       </Composer>
-      <InfoBar c={c} info={agents[c.agent]} entries={entries} />
+      <InfoBar c={c} info={agents[c.agent]} total={totalOf(entries)} bar={bar} />
       {modal}
     </div>
   );
@@ -529,22 +530,40 @@ function totalOf(entries: Entry[]) {
   return { ms: all.ms, tokens: Math.max(all.tokens, told?.tokens ?? 0), cost: Math.max(all.cost, told?.cost ?? 0) };
 }
 
-function InfoBar({ c, info, entries = [] }: { c: Told; info?: AgentInfo; entries?: Entry[] }) {
-  const total = totalOf(entries);
+/** Set in App from the settings, so that a change shows at once behind them. */
+export const ChatBarContext = createContext<ChatBar | null>(null);
+
+const Bubble = (p: React.ComponentProps<"span">) => <span ref={useWhole()} {...p} />;
+
+const BAR_ICONS = { branch: GitBranch, time: Timer, tokens: Coins, cost: CircleDollarSign };
+const BAR_WORDS = { branch: "bBranch", time: "bTime", tokens: "bTokens", cost: "bCost" } as const;
+
+/** What is known of a conversation, arranged as the user wants. */
+export function InfoBar({ c, info, total, bar }: { c: Told; info?: AgentInfo; total?: ReturnType<typeof totalOf>; bar: ChatBar | null }) {
   const t = useT();
   const lang = useLang();
+  if (!bar) return null;
   const used = c.context && c.context_window ? Math.min(100, Math.round((c.context / c.context_window) * 100)) : null;
   const model = info?.models.find((m) => m.value === c.model)?.name ?? (c.model || defaultsOf(info).model);
-  return (
-    <div className="infobar">
-      <span className="infobar-ai"><AgentMark agent={c.agent} size={22} /> {AGENTS[c.agent].name}{model && <small>{model}</small>}</span>
-      {c.branch && <span title={c.cwd && t("iFolder", { d: c.cwd })}><GitBranch size={12} /> {c.branch}</span>}
-      {used !== null && <UsePill value={used} title={t("iContextHint", { u: compact(c.context!, lang), w: compact(c.context_window!, lang) })}>{t("iContext")}</UsePill>}
-      {(total.ms > 0 || total.tokens > 0) && <span title={[t("uTotal"), total.cost > 0 && t("uCost")].filter(Boolean).join("\n")}><Timer size={13} /> <span><Used {...total} /></span></span>}
-      <span className="grow" />
-      {info?.limits.map((l, i) => <LimitPill key={i} l={l} />)}
-    </div>
-  );
+  const show = (x: ChatBarItem) => {
+    const look = `bubble-${x.bubble} ${x.color ? "own" : ""} ${x.join ? "join" : ""}`;
+    const style = (x.color ? { "--m": x.color } : undefined) as React.CSSProperties | undefined;
+    const value = (id: keyof typeof BAR_ICONS, v: string, title?: string) => {
+      const Icon = BAR_ICONS[id];
+      return <Bubble className={look} style={style} title={title}>{x.icon && <Icon size={13} aria-hidden />}<b>{v}</b>{x.words && <small>{t(BAR_WORDS[id])}</small>}</Bubble>;
+    };
+    switch (x.id) {
+      case "agent": return <Bubble className={`infobar-ai ${look}`} style={style} title={[AGENTS[c.agent].name, model].filter(Boolean).join(" · ")}>{x.icon && <AgentMark agent={c.agent} size={22} />}<b>{AGENTS[c.agent].name}</b>{x.words && model && <small>{model}</small>}</Bubble>;
+      case "branch": return c.branch && value("branch", c.branch, [c.branch, c.cwd && t("iFolder", { d: c.cwd })].filter(Boolean).join("\n"));
+      case "context": return used !== null && <UsePill className={look} color={x.color} value={used} look={x.gauge} title={t("iContextHint", { u: compact(c.context!, lang), w: compact(c.context_window!, lang) })}>{x.words && t("iContext")}</UsePill>;
+      case "time": return !!total?.ms && value("time", precise(total.ms), `${t("bTime")} · ${t("uTotal")}`);
+      case "tokens": return !!total?.tokens && value("tokens", compact(total.tokens, lang), `${t("bTokens")} · ${t("uTotal")}`);
+      case "cost": return !!total?.cost && value("cost", dollars(total.cost, lang), `${t("bCost")} · ${t("uTotal")}\n${t("uCost")}`);
+      case "quotas": return info?.limits.map((l, i) => <LimitPill key={i} className={look} color={x.color} l={l} look={x.gauge} words={x.words} reset={x.reset} />);
+    }
+  };
+  const side = (s: "left" | "right") => bar.items.filter((x) => x.side === s).map((x) => <Fragment key={x.id}>{show(x)}</Fragment>);
+  return <div className={`infobar ai-${c.agent}`} {...bubbles(bar.size, bar.even)}>{side("left")}<span className="grow" />{side("right")}</div>;
 }
 
 // ---------------------------------------------------------------- a new one
@@ -556,6 +575,7 @@ type Last = { agent?: AgentId; project?: number | null; models?: Partial<Record<
 export function NewConversation({ page, go, agents, settings, embedded }: { page: Page; go: (p: Page) => void; agents: Partial<Record<AgentId, AgentInfo>>; settings: Settings; embedded?: number }) {
   const draftKey = embedded ? `new:${embedded}` : "new";
   const t = useT();
+  const bar = useContext(ChatBarContext);
   const [last] = useState<Last>(() => JSON.parse(localStorage.getItem(LAST_KEY) ?? "{}"));
   const projects = useLive(api.listProjects);
   const [agent, setAgent] = useState<AgentId>(page.agent ?? last.agent ?? "claude");
@@ -625,7 +645,7 @@ export function NewConversation({ page, go, agents, settings, embedded }: { page
           <Choices agent={agent} info={info} value={choice} onChange={change} />
           <McpPicker agent={agent} project={known ? project : null} value={mcp} onChange={setMcp} />
         </Composer>
-        <InfoBar c={{ agent, model: choice.model, branch: copy && known && project !== null ? branch.trim() : null }} info={info} />
+        <InfoBar c={{ agent, model: choice.model, branch: copy && known && project !== null ? branch.trim() : null }} info={info} bar={bar} />
         {modal}
       </div>
     </div>

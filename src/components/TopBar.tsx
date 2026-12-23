@@ -1,7 +1,7 @@
 import { Bot } from "lucide-react";
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import type { AgentColors, AgentId, AgentInfo, Session, TopBar } from "../lib/api";
-import { AGENT_IDS, AgentLogo, AgentMark, AGENTS, LimitPill, useAgents, useFreshAgents } from "../lib/agents";
+import { AGENT_IDS, AgentLogo, AgentMark, AGENTS, bubbles, LimitPill, useAgents, useFreshAgents } from "../lib/agents";
 import { useT, type Key } from "../lib/i18n";
 import type { Page } from "./Shell";
 
@@ -46,7 +46,7 @@ export const shownLimits = (bar: TopBar, info?: AgentInfo) => (info?.limits ?? [
 export function QuotaItem({ id, info, bar, card, title, go, children }: { id: AgentId; info?: AgentInfo; bar: TopBar; card?: boolean; title?: string; go?: (p: Page) => void; children?: ReactNode }) {
   const limits = shownLimits(bar, info);
   return (
-    <button className={`${card ? "quota" : "tb-text tb-quota"} ai-${id}`} title={title ?? AGENTS[id].name} aria-label={AGENTS[id].name} onClick={() => go?.({ name: "chat", agent: id })}>
+    <button className={`${card ? "quota" : "tb-text tb-quota"} ai-${id}`} {...(card ? {} : bubbles(bar.quota_size, bar.quota_even))} title={title ?? AGENTS[id].name} aria-label={AGENTS[id].name} onClick={() => go?.({ name: "chat", agent: id })}>
       {bar.quota_logo && <AgentMark agent={id} size={card ? 26 : 18} />}
       {bar.quota_name && (card ? <b>{AGENTS[id].name}</b> : <span>{AGENTS[id].name}</span>)}
       {limits.length ? limits.map((l, i) => <LimitPill key={i} l={l} look={bar.quota_style} reset={bar.quota_reset} />) : children}
