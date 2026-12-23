@@ -18,7 +18,18 @@ export type TopBar = {
   quota_reset: boolean;
   quota_rotate: boolean;
   quota_seconds: number;
+  quota_size: number;
+  quota_even: boolean;
 };
+export type ChatBarId = "agent" | "branch" | "context" | "time" | "tokens" | "cost" | "quotas";
+/** One element of the bar under a conversation. `color`: "" = that of the AI, or of the level for a gauge. `join`: stuck to the next one. */
+export type ChatBarItem = {
+  id: ChatBarId; side: "left" | "right" | "off";
+  bubble: "soft" | "full" | "outline" | "none"; color: string; gauge: TopBar["quota_style"];
+  icon: boolean; words: boolean; join: boolean; reset: boolean;
+};
+/** `items` in order; `size`: height of the bubbles; `even`: all as wide. */
+export type ChatBar = { items: ChatBarItem[]; size: number; even: boolean };
 export type Settings = {
   theme: "system" | "light" | "dark";
   accent: string;
@@ -29,6 +40,7 @@ export type Settings = {
   top_bar: TopBar;
   dashboard_bar: TopBar; // only its quota_* fields and `quotas`
   dashboard_linked: boolean; // the dashboard follows top_bar instead
+  chat_bar: ChatBar;
   quota_refresh_min: number;
   close_to_tray: boolean;
   autostart: boolean;
@@ -203,7 +215,7 @@ export type Recap = { id: number; period: string; content: string; at: string };
 export type Upload = { name: string; mime: string; data: string };
 
 export type AgentId = "claude" | "codex" | "antigravity";
-export type ChatMode = "ask" | "edits" | "auto" | "plan";
+export type ChatMode = "ask" | "edits" | "auto" | "bypass" | "plan";
 
 /** A conversation with a coding agent, run by the app. */
 export type Conversation = {
@@ -230,11 +242,15 @@ export type Conversation = {
   updated_at: string;
 };
 export type ToolData = { tool: string; act: string; title: string; status: "running" | "done" | "failed"; output?: string; exit?: number; diffs?: { path: string; diff: string }[] };
-export type EntryData = Partial<ToolData> & { text?: string; code?: string; files?: { name: string; mime: string; path: string }[] };
-export type Entry = { key: string; kind: "user" | "text" | "thinking" | "tool" | "notice" | "error"; data: EntryData; at: string };
+export type EntryData = Partial<ToolData> & { text?: string; code?: string; files?: { name: string; mime: string; path: string }[] } & Partial<TurnData>;
+/** What a turn used, and the whole conversation since its beginning, as far as the agent tells. */
+export type TurnData = { ms: number; tokens: number; input: number; cached: number; output: number; cost: number | null; total: { tokens: number; cost: number | null } };
+/** Something to type after a "/". */
+export type AgentCommand = { name: string; description: string; hint: string };
+export type Entry = { key: string; kind: "user" | "text" | "thinking" | "tool" | "notice" | "error" | "turn"; data: EntryData; at: string };
 export type Question = { id?: string; question: string; header?: string; multiSelect?: boolean; options?: { label: string; description?: string }[] | null };
 export type Ask = { id: string; kind: "permission" | "question" | "plan"; act: "edit" | "command" | "other"; tool: string; detail: string; paths: string[]; questions: Question[] | null };
-export type ConversationData = { conversation: Conversation; entries: Entry[]; asks: Ask[] };
+export type ConversationData = { conversation: Conversation; entries: Entry[]; asks: Ask[]; worked_ms: number };
 export type Limit = { minutes: number | null; used: number; resets_at: number | null; name?: string | null };
 export type AgentInfo = { agent: AgentId; models: { value: string; name: string; efforts: string[] | null; id?: string; default?: boolean; effort?: string | null }[]; defaults: { model?: string | null; effort?: string | null } | null; limits: Limit[]; limits_at: string | null; error: string | null; checked_at: string | null };
 
@@ -301,7 +317,8 @@ export type ModulePatch = Partial<Pick<CanvasModule, "title" | "x" | "y" | "w" |
 export type SkillAt = { owner: string; dir: string; name: string };
 export type SkillPlace = { at: SkillAt; hash: string; files: number; agents: AgentId[] };
 export type Skill = { name: string; description: string; drift: boolean; places: SkillPlace[] };
-export type SkillList = { sides: string[]; dirs: string[]; skills: Skill[] };
+/** `here`: owner standing for the copy of the project a conversation works in. */
+export type SkillList = { here: string | null; sides: string[]; dirs: string[]; skills: Skill[] };
 
 export type Server = {
   id: string;
@@ -347,10 +364,11 @@ export const api = {
   sendMessage: (id: number, text: string, files: Upload[]) => invoke<void>("send_message", { id, text, files }),
   answerAsk: (id: number, ask: string, answer: { allow: boolean; always?: boolean; answers?: Record<string, string[]> }) => invoke<boolean>("answer_ask", { id, ask, answer }),
   interruptConversation: (id: number) => invoke<boolean>("interrupt_conversation", { id }),
-  updateConversation: (id: number, patch: { title?: string; archived?: boolean; model?: string; effort?: string; mode?: ChatMode; mcp?: Record<string, boolean> }) => invoke<void>("update_conversation", { id, patch }),
+  updateConversation: (id: number, patch: { title?: string; archived?: boolean; model?: string; effort?: string; mode?: ChatMode; mcp?: Record<string, boolean>; restart?: boolean }) => invoke<void>("update_conversation", { id, patch }),
   deleteConversation: (id: number) => invoke<void>("delete_conversation", { id }),
   viewConversations: (ids: number[]) => invoke<void>("view_conversations", { ids }),
   adoptSession: (id: string) => invoke<number>("adopt_session", { id }),
+  agentCommands: (cwd: string) => invoke<AgentCommand[]>("agent_commands", { cwd }),
   agentsInfo: () => invoke<AgentInfo[]>("agents_info"),
   refreshAgents: () => invoke<void>("refresh_agents"),
   listWorkspaces: (project: number) => invoke<Workspace[]>("list_workspaces", { project }),
@@ -373,7 +391,8 @@ export const api = {
   writeTerminal: (module: number, data: string) => invoke<void>("write_terminal", { module, data }),
   resizeTerminal: (module: number, cols: number, rows: number) => invoke<void>("resize_terminal", { module, cols, rows }),
   closeTerminal: (module: number) => invoke<void>("close_terminal", { module }),
-  listSkills: () => invoke<SkillList>("list_skills"),
+  /** `convo`: also those of the copy of the project it works in. */
+  listSkills: (convo?: number) => invoke<SkillList>("list_skills", { convo }),
   readSkill: (at: SkillAt) => invoke<{ text: string; files: string[]; path: string }>("read_skill", { at }),
   saveSkill: (at: SkillAt, before: string, text: string) => invoke<void>("save_skill", { at, before, text }),
   createSkill: (owner: string, name: string, description: string, body: string) => invoke<void>("create_skill", { owner, name, description, body }),

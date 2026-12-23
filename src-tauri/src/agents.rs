@@ -28,7 +28,7 @@ pub struct Start {
     pub resume: bool,
     pub model: String, // empty = the agent's default
     pub effort: String,
-    pub mode: String, // ask | edits | auto | plan | study (reads only, leaves no trace)
+    pub mode: String, // ask | edits | auto | bypass (never asks) | plan | study (reads only, leaves no trace)
     pub probe: bool,  // only ask for the models and the limits, no conversation
     pub tools_url: String, // the orchestrator's MCP server; it then only reads files
     pub mcp_off: Vec<String>, // MCP servers kept from this conversation
@@ -83,7 +83,47 @@ pub enum Out {
     Models(Value),
     Limits(Value),
     Defaults(Value), // model and effort used when none is chosen
+    Commands(Value), // what can be typed after a "/"
+    Used(Value), // tokens and dollars of the turn that ends, and of the whole conversation
     Done(Option<String>), // end of the turn, with the error if it failed
+}
+
+/// Tokens and dollars since the conversation began, as the agent counts them.
+#[derive(Default, Clone, Copy)]
+struct Used {
+    input: i64, // cache writes included, reads apart
+    cached: i64,
+    output: i64,
+    cost: f64,
+}
+
+impl Used {
+    /// From Claude Code's totals by model, subagents included.
+    fn claude(models: &Value) -> Self {
+        models.as_object().into_iter().flatten().fold(Self::default(), |u, (_, m)| {
+            let n = |k: &str| m[k].as_i64().unwrap_or(0);
+            Self {
+                input: u.input + n("inputTokens") + n("cacheCreationInputTokens"),
+                cached: u.cached + n("cacheReadInputTokens"),
+                output: u.output + n("outputTokens"),
+                cost: u.cost + m["costUSD"].as_f64().unwrap_or(0.0),
+            }
+        })
+    }
+
+    /// From one of Codex's counters, which does not know prices.
+    fn codex(t: &Value) -> Self {
+        let n = |k: &str| t[k].as_i64().unwrap_or(0);
+        Self { input: n("inputTokens") - n("cachedInputTokens"), cached: n("cachedInputTokens"), output: n("outputTokens"), cost: 0.0 }
+    }
+
+    fn minus(self, o: Self) -> Self {
+        Self { input: self.input - o.input, cached: self.cached - o.cached, output: self.output - o.output, cost: self.cost - o.cost }
+    }
+
+    fn json(self) -> Value {
+        json!({"input": self.input, "cached": self.cached, "output": self.output, "tokens": self.input + self.cached + self.output, "cost": (self.cost > 0.0).then_some(self.cost)})
+    }
 }
 
 pub struct Proto {
@@ -100,6 +140,8 @@ pub struct Proto {
     changes: HashMap<String, Value>,              // Codex: file changes by item, an approval only names the item
     part: u64,                                    // Antigravity: text after an action is another paragraph
     salt: String,                                 // Antigravity numbers its messages from the start again
+    counted: Option<Used>,                        // totals when the last turn ended; None = resumed, not known yet
+    used: Used,                                   // Codex: totals now
 }
 
 fn clip(s: &str) -> String {
@@ -133,6 +175,25 @@ fn text_of(v: &Value) -> String {
         Value::Array(a) => a.iter().filter_map(|b| b["text"].as_str().or_else(|| b["content"]["text"].as_str())).collect::<Vec<_>>().join("\n"),
         _ => String::new(),
     }
+}
+
+fn claude_mode(mode: &str) -> &'static str {
+    match mode {
+        "auto" => "auto",
+        "plan" => "plan",
+        "bypass" => "bypassPermissions",
+        _ => "manual",
+    }
+}
+
+/// Costs no tokens.
+fn claude_usage() -> Value {
+    json!({"type": "control_request", "request_id": "usage", "request": {"subtype": "get_usage", "skip_behaviors": true}})
+}
+
+fn claude_commands(list: &Value) -> Value {
+    let all = list.as_array().into_iter().flatten().filter(|c| c["name"].as_str().is_some_and(|n| !n.starts_with("__")));
+    json!(all.map(|c| json!({"name": c["name"], "description": c["description"].as_str().unwrap_or("").chars().take(300).collect::<String>(), "hint": c["argumentHint"].as_str().unwrap_or("")})).collect::<Vec<_>>())
 }
 
 /// One of Claude's limits, from its name there ("five_hour", "seven_day_opus") and the share used in %.
@@ -288,6 +349,8 @@ pub fn antigravity_models(text: &str) -> Value {
 impl Proto {
     pub fn new(start: Start) -> Self {
         Self {
+            counted: (!start.resume).then(Used::default),
+            used: Used::default(),
             start,
             next: 0,
             waiting: HashMap::new(),
@@ -332,7 +395,7 @@ impl Proto {
             opt("--allowedTools", &format!("mcp__{CANVAS}"));
             opt("--mcp-config", &json!({"mcpServers": {CANVAS: {"type": "http", "url": s.tools_url}}}).to_string());
         }
-        opt("--permission-mode", match s.mode.as_str() { "auto" => "auto", "plan" => "plan", _ => "manual" });
+        opt("--permission-mode", claude_mode(&s.mode));
         if !s.model.is_empty() {
             opt("--model", &s.model);
         }
@@ -360,8 +423,29 @@ impl Proto {
         match self.start.agent.as_str() {
             "codex" => vec![self.request("init", "initialize", json!({"clientInfo": {"name": "hubkeep", "title": "Hubkeep", "version": env!("CARGO_PKG_VERSION")}, "capabilities": {"experimentalApi": true}}))],
             "antigravity" => vec![self.request("init", "initialize", json!({"protocolVersion": 1, "clientCapabilities": {}}))],
-            _ => vec![json!({"type": "control_request", "request_id": "init", "request": {"subtype": "initialize"}})],
+            _ => {
+                let mut out = vec![json!({"type": "control_request", "request_id": "init", "request": {"subtype": "initialize"}})];
+                if !self.start.probe && self.start.mode != "study" {
+                    out.push(claude_usage()); // a resumed session goes on with its old totals
+                }
+                out
+            }
         }
+    }
+
+    /// New rights for the turn that runs. Only Claude can change them on the way.
+    pub fn set_mode(&self, mode: &str) -> Option<Value> {
+        (self.start.agent == "claude").then(|| json!({"type": "control_request", "request_id": "mode", "request": {"subtype": "set_permission_mode", "mode": claude_mode(mode)}}))
+    }
+
+    /// What the turn that ends used. Nothing when the totals before it are not known.
+    fn count(&mut self, now: Used) -> Option<Out> {
+        let turn = now.minus(self.counted.replace(now)?);
+        (turn.input + turn.cached + turn.output > 0).then(|| {
+            let mut v = turn.json();
+            v["total"] = now.json();
+            Out::Used(v)
+        })
     }
 
     pub fn prompt(&mut self, text: &str, files: &[File]) -> Vec<Value> {
@@ -466,10 +550,10 @@ impl Proto {
                 if self.start.probe && account["tokenSource"] == "none" && account["apiProvider"] == "firstParty" && account["apiKeySource"].as_str().is_none_or(|k| k == "none") {
                     return vec![Out::Models(json!(models)), Out::Done(Some("not_signed_in".into()))];
                 }
-                let mut out = vec![Out::Models(json!(models)), Out::Ready];
+                let mut out = vec![Out::Models(json!(models)), Out::Commands(claude_commands(&v["response"]["response"]["commands"])), Out::Ready];
                 if self.start.probe {
                     out.push(Out::Write(json!({"type": "control_request", "request_id": "defaults", "request": {"subtype": "get_settings"}})));
-                    out.push(Out::Write(json!({"type": "control_request", "request_id": "usage", "request": {"subtype": "get_usage", "skip_behaviors": true}})));
+                    out.push(Out::Write(claude_usage()));
                 }
                 out
             }
@@ -487,6 +571,14 @@ impl Proto {
                         Some(claude_limit(k, w["utilization"].as_f64()?, json!(resets)))
                     })
                     .collect();
+                if !self.start.probe {
+                    if self.counted.is_none() && v["response"]["subtype"] != "error" {
+                        self.counted = Some(Used::claude(&v["response"]["response"]["session"]["model_usage"]));
+                    }
+                    if limits.is_empty() {
+                        return vec![];
+                    }
+                }
                 vec![Out::Limits(if limits.is_empty() { Value::Null } else { json!(limits) })]
             }
             "control_request" => {
@@ -562,6 +654,7 @@ impl Proto {
             "user" => claude_result(v),
             "system" => match v["subtype"].as_str().unwrap_or("") {
                 "init" => vec![Out::Session(v["session_id"].as_str().unwrap_or("").into())],
+                "commands_changed" if v["commands"].is_array() => vec![Out::Commands(claude_commands(&v["commands"]))],
                 "compact_boundary" => vec![Out::Entry { key: v["uuid"].as_str().unwrap_or("?").into(), kind: "notice", data: json!({"code": "compacted"}) }],
                 "api_retry" => {
                     let text = str_of(v, &["error", "message", "error_message"]).to_string();
@@ -589,6 +682,13 @@ impl Proto {
                     let text = [str_of(v, &["result"]), &list, str_of(v, &["subtype"])].into_iter().find(|s| !s.is_empty()).unwrap_or("error").to_string();
                     text
                 });
+                // a command Claude Code runs by itself (/context, /usage…) only answers here
+                if let Some(text) = v["result"].as_str().filter(|t| error.is_none() && v["num_turns"] == 0 && !t.trim().is_empty()) {
+                    out.push(Out::Entry { key: format!("local:{}", v["uuid"].as_str().unwrap_or("?")), kind: "text", data: json!({"text": clip(text)}) });
+                }
+                if usage.is_some_and(|m| !m.is_empty()) {
+                    out.extend(self.count(Used::claude(&v["modelUsage"])));
+                }
                 out.push(self.done(error));
                 out
             }
@@ -651,7 +751,7 @@ impl Proto {
                         out.push(self.request("servers", "config/read", json!({})));
                     } else {
                         let s = self.start.clone();
-                        let mut q = json!({"cwd": s.cwd, "sandbox": "workspace-write", "approvalPolicy": if s.mode == "auto" { "on-request" } else { "untrusted" }});
+                        let mut q = json!({"cwd": s.cwd, "sandbox": if s.mode == "bypass" { "danger-full-access" } else { "workspace-write" }, "approvalPolicy": match s.mode.as_str() { "bypass" => "never", "auto" => "on-request", _ => "untrusted" }});
                         if !s.model.is_empty() {
                             q["model"] = json!(s.model);
                         }
@@ -722,7 +822,13 @@ impl Proto {
             "item/started" | "item/completed" => self.codex_item(&p["item"]),
             "item/agentMessage/delta" => delta("text"),
             "item/reasoning/summaryTextDelta" => delta("thinking"),
-            "thread/tokenUsage/updated" => vec![Out::Context(p["tokenUsage"]["last"]["totalTokens"].as_i64().unwrap_or(0), p["tokenUsage"]["modelContextWindow"].as_i64())],
+            "thread/tokenUsage/updated" => {
+                self.used = Used::codex(&p["tokenUsage"]["total"]);
+                if self.counted.is_none() {
+                    self.counted = Some(self.used.minus(Used::codex(&p["tokenUsage"]["last"]))); // resumed: before its first call
+                }
+                vec![Out::Context(p["tokenUsage"]["last"]["totalTokens"].as_i64().unwrap_or(0), p["tokenUsage"]["modelContextWindow"].as_i64())]
+            }
             "account/rateLimits/updated" => vec![Out::Limits(codex_limits(&p["rateLimits"]))],
             "thread/name/updated" => vec![Out::Title(str_of(p, &["threadName", "name"]).into())],
             "serverRequest/resolved" => vec![Out::Answered(p["requestId"].to_string())],
@@ -735,7 +841,8 @@ impl Proto {
                 if error.is_none() {
                     self.error = None;
                 }
-                vec![self.done(error)]
+                let used = self.counted.and_then(|_| self.count(self.used));
+                used.into_iter().chain([self.done(error)]).collect()
             }
             _ => vec![],
         }
@@ -950,7 +1057,7 @@ mod tests {
         let init = |account: Value| json!({"type":"control_response","response":{"request_id":"init","response":{"models":[],"account":account}}});
         let mut p = Proto::new(Start { agent: "claude".into(), probe: true, ..Default::default() });
         assert!(matches!(&p.read(&init(json!({"tokenSource":"none","apiProvider":"firstParty"})))[..], [Out::Models(_), Out::Done(Some(e))] if e == "not_signed_in"));
-        assert!(matches!(p.read(&init(json!({"subscriptionType":"max","apiProvider":"firstParty"})))[..], [Out::Models(_), Out::Ready, Out::Write(_), Out::Write(_)]));
+        assert!(matches!(p.read(&init(json!({"subscriptionType":"max","apiProvider":"firstParty"})))[..], [Out::Models(_), Out::Commands(_), Out::Ready, Out::Write(_), Out::Write(_)]));
         assert!(p.read(&json!({"type":"assistant","message":{"model":"<synthetic>","content":[{"type":"text","text":"Not logged in"}]}})).is_empty());
     }
 
@@ -979,6 +1086,41 @@ mod tests {
         p.hello();
         p.read(&json!({"id":1,"result":{}}));
         assert_eq!(defaults(p.read(&json!({"id":2,"result":{"sessionId":"s","configOptions":[{"id":"model","currentValue":"gemini-helium"},{"id":"thought_level","currentValue":"high"}]}}))), (json!("gemini-helium"), json!("high")));
+    }
+
+    #[test]
+    fn counts_each_turn_of_claude() {
+        let start = |resume| Proto::new(Start { agent: "claude".into(), session: "s".into(), resume, ..Default::default() });
+        let models = |input: i64, cost: f64| json!({"claude-haiku-5-5": {"inputTokens": input, "outputTokens": 5, "cacheReadInputTokens": 100, "cacheCreationInputTokens": 0, "costUSD": cost}});
+        let end = |p: &mut Proto, input, cost| p.read(&json!({"type":"result","num_turns":1,"result":"ok","modelUsage":models(input, cost)})).into_iter().find_map(|o| match o { Out::Used(u) => Some((u["tokens"].clone(), u["cost"].clone(), u["total"]["tokens"].clone())), _ => None });
+        let mut p = start(false);
+        assert_eq!(end(&mut p, 10, 0.5), Some((json!(115), json!(0.5), json!(115))));
+        assert_eq!(end(&mut p, 30, 0.75), Some((json!(20), json!(0.25), json!(135))), "the totals grow, a turn is the difference");
+        let mut p = start(true);
+        p.read(&json!({"type":"control_response","response":{"request_id":"usage","subtype":"success","response":{"session":{"model_usage":models(30, 0.75)}}}}));
+        assert_eq!(end(&mut p, 40, 1.0), Some((json!(10), json!(0.25), json!(145))), "resumed: only what is new");
+        let mut p = start(true);
+        assert_eq!(end(&mut p, 40, 1.0), None, "old totals not known: no wrong number");
+        assert_eq!(end(&mut p, 50, 1.5), Some((json!(10), json!(0.5), json!(155))));
+        // a command that never reaches the model: its answer is only in the result
+        let out = brief(p.read(&json!({"type":"result","uuid":"u","num_turns":0,"result":"## Context","modelUsage":{}})));
+        assert_eq!(out, ["text local:u ## Context", "Done(None)"]);
+    }
+
+    #[test]
+    fn knows_every_mode() {
+        let of = |agent: &str, mode: &str| Proto::new(Start { agent: agent.into(), mode: mode.into(), ..Default::default() });
+        for (mode, flag) in [("ask", "manual"), ("edits", "manual"), ("auto", "auto"), ("plan", "plan"), ("bypass", "bypassPermissions")] {
+            let a = of("claude", mode).args();
+            assert_eq!(a[a.iter().position(|x| x == "--permission-mode").unwrap() + 1], flag);
+        }
+        let thread = |mode: &str| {
+            let mut p = of("codex", mode);
+            p.hello();
+            p.read(&json!({"id":1,"result":{}})).into_iter().find_map(|o| match o { Out::Write(w) if w["method"] == "thread/start" => Some((w["params"]["sandbox"].clone(), w["params"]["approvalPolicy"].clone())), _ => None }).unwrap()
+        };
+        assert_eq!(thread("bypass"), (json!("danger-full-access"), json!("never")));
+        assert_eq!(thread("edits"), (json!("workspace-write"), json!("untrusted")));
     }
 
     #[test]
@@ -1016,6 +1158,9 @@ mod tests {
         let [Out::Ask(q)] = &out[..] else { panic!() };
         let answers = json!({"Color?": ["Red"]}).as_object().unwrap().clone();
         assert_eq!((q.kind, p.answer(q, &Answer { allow: true, answers, ..Default::default() })), ("question", json!({"id":7,"result":{"answers":{"q1":{"answers":["Red"]}}}})));
+        let count = |n: i64| json!({"inputTokens": n, "cachedInputTokens": 0, "outputTokens": 1});
+        p.read(&json!({"method":"thread/tokenUsage/updated","params":{"threadId":"th","tokenUsage":{"total":count(9),"last":count(9)}}}));
+        assert!(matches!(&p.read(&json!({"method":"turn/completed","params":{"threadId":"th","turn":{"status":"completed"}}}))[..], [Out::Used(u), Out::Done(None)] if u["tokens"] == 10 && u["cost"].is_null()));
         assert!(matches!(&p.read(&json!({"method":"turn/completed","params":{"threadId":"th","turn":{"status":"failed","error":{"message":"limit"}}}}))[..], [Out::Done(Some(e))] if e == "limit"));
     }
 

@@ -28,7 +28,7 @@ async function check(agent) {
     expect("the file is written without asking", d.entries.some((e) => e.data.act === "edit" && e.data.status === "done"));
     expect("the command asks first", d.asks[0]?.act === "command");
     await reply(d, true); d = await settled();
-    expect("the turn ends", d.conversation.state === "idle" && d.entries.at(-1).data.text?.includes("FINISHED"));
+    expect("the turn ends", d.conversation.state === "idle" && d.entries.findLast((e) => e.kind === "text")?.data.text?.includes("FINISHED"));
     await say(`Run the shell command: touch ${agent}_refused.txt`); d = await settled();
     await reply(d, false); d = await settled();
     expect("a refused command does not run", d.entries.some((e) => e.data.title?.includes("_refused") && e.data.status === "failed"));
@@ -39,7 +39,7 @@ async function check(agent) {
     expect("it can be interrupted", d.conversation.state === "idle" && d.entries.some((e) => e.data.code === "interrupted"));
     await invoke("update_conversation", { id, patch: { effort: "medium" } }); await sleep(2500); // restarts the process
     await say("What file did you create first? Answer with its name only."); d = await settled();
-    expect("it remembers after a restart", d.entries.at(-1).data.text?.includes(`${agent}.txt`));
+    expect("it remembers after a restart", d.entries.findLast((e) => e.kind === "text")?.data.text?.includes(`${agent}.txt`));
   } catch (e) { expect(String(e), false); }
   return seen;
 }

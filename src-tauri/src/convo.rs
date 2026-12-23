@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::Emitter;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
@@ -41,6 +41,19 @@ struct Live {
     asks: Vec<Ask>,
     partials: Vec<Partial>,
     allowed: HashSet<String>, // "always" answers
+    worked: Duration, // of the turn, without the time spent waiting for the user
+    since: Option<Instant>, // at work since then
+}
+
+impl Live {
+    fn worked(&self) -> Duration {
+        self.worked + self.since.map_or(Duration::ZERO, |s| s.elapsed())
+    }
+
+    fn clock(&mut self, on: bool) {
+        self.worked = self.worked();
+        self.since = on.then(Instant::now);
+    }
 }
 
 struct Handle {
@@ -98,6 +111,10 @@ CREATE TABLE IF NOT EXISTS agent_info (
   limits_at TEXT,
   error TEXT,
   checked_at TEXT
+);
+CREATE TABLE IF NOT EXISTS agent_commands (
+  cwd TEXT PRIMARY KEY, -- '' = in any folder
+  list TEXT NOT NULL
 );
 "#;
 
@@ -158,6 +175,17 @@ pub fn agents_info(conn: &Connection) -> anyhow::Result<Vec<Value>> {
     Ok(rows)
 }
 
+/// Claude's commands in a folder: its own, the user's, and the project's once it has worked there.
+pub fn commands(conn: &Connection, cwd: &str) -> Value {
+    let list: Option<String> = conn.query_row("SELECT list FROM agent_commands WHERE cwd IN (?1, '') ORDER BY cwd DESC LIMIT 1", [cwd], |r| r.get(0)).ok();
+    list.and_then(|l| serde_json::from_str(&l).ok()).unwrap_or(json!([]))
+}
+
+fn save_commands(conn: &Connection, cwd: &str, list: &Value) -> anyhow::Result<()> {
+    conn.execute("INSERT INTO agent_commands (cwd, list) VALUES (?1, ?2) ON CONFLICT(cwd) DO UPDATE SET list = ?2", (cwd, list.to_string()))?;
+    Ok(())
+}
+
 pub fn save_info(conn: &Connection, agent: &str, column: &str, value: &Value) -> anyhow::Result<()> {
     conn.execute("INSERT OR IGNORE INTO agent_info (agent) VALUES (?1)", [agent])?;
     conn.execute(&format!("UPDATE agent_info SET {column} = ?1 WHERE agent = ?2"), (value.to_string(), agent))?;
@@ -185,7 +213,8 @@ pub fn get(state: &AppState, id: i64) -> anyhow::Result<Value> {
             None => entries.push(e),
         }
     }
-    Ok(json!({"conversation": row(&conn, id)?, "entries": entries, "asks": asks}))
+    let worked = live.as_ref().map_or(0, |l| l.worked().as_millis() as u64);
+    Ok(json!({"conversation": row(&conn, id)?, "entries": entries, "asks": asks, "worked_ms": worked}))
 }
 
 // ---------------------------------------------------------------- what an agent may do
@@ -220,6 +249,9 @@ fn granted(ask: &Ask, mode: &str, cwd: &str, allowed: &HashSet<String>) -> bool 
     if ask.kind != "permission" {
         return false;
     }
+    if mode == "bypass" {
+        return true;
+    }
     let rule = rule(ask, cwd);
     allowed.contains(&rule) || (mode == "edits" && rule == "edits")
 }
@@ -233,9 +265,12 @@ fn emit(state: &AppState, id: i64, what: Value) {
 }
 
 fn emit_state(state: &AppState, id: i64, live: &Mutex<Live>) {
-    let asks = json!(live.lock().unwrap().asks);
+    let (asks, worked) = {
+        let l = live.lock().unwrap();
+        (json!(l.asks), l.worked().as_millis() as u64)
+    };
     let conversation = row(&state.db.lock().unwrap(), id).unwrap_or(Value::Null);
-    emit(state, id, json!({"conversation": conversation, "asks": asks}));
+    emit(state, id, json!({"conversation": conversation, "asks": asks, "worked_ms": worked}));
     state.emit_changed();
 }
 
@@ -249,6 +284,7 @@ fn entry(state: &AppState, id: i64, key: &str, kind: &str, data: Value) {
 
 /// Change the state of a conversation, and of the session shown among the agents.
 fn set_state(state: &AppState, id: i64, live: &Mutex<Live>, to: &str) {
+    live.lock().unwrap().clock(to == "working");
     let done = || -> anyhow::Result<()> {
         let conn = state.db.lock().unwrap();
         conn.execute("UPDATE conversations SET state = ?1, updated_at = ?2 WHERE id = ?3", (to, db::now(), id))?;
@@ -287,7 +323,7 @@ pub struct New {
 }
 
 fn check_mode(agent: &str, mode: &str) -> anyhow::Result<()> {
-    anyhow::ensure!(matches!(mode, "ask" | "edits" | "auto") || (mode == "plan" && agent != "codex"), "invalid mode {mode}");
+    anyhow::ensure!(matches!(mode, "ask" | "edits" | "auto" | "bypass") || (mode == "plan" && agent != "codex"), "invalid mode {mode}");
     Ok(())
 }
 
@@ -456,7 +492,7 @@ pub fn update(state: &AppState, id: i64, patch: &Value) -> anyhow::Result<()> {
         if patch["mcp"].is_object() {
             restart |= conn.execute("UPDATE conversations SET mcp = ?1 WHERE id = ?2 AND mcp != ?1", (patch["mcp"].to_string(), id))? > 0;
         }
-        restart
+        restart || patch["restart"] == true
     };
     if restart {
         tell(state, id, Cmd::Restart);
@@ -519,7 +555,7 @@ pub fn shutdown(state: &AppState) {
     for h in state.convos.open.lock().unwrap().values() {
         let _ = h.tx.send(Cmd::Stop);
     }
-    let start = std::time::Instant::now();
+    let start = Instant::now();
     while !state.convos.open.lock().unwrap().is_empty() && start.elapsed() < Duration::from_secs(6) {
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -676,6 +712,7 @@ fn clear(live: &Mutex<Live>) {
     let mut l = live.lock().unwrap();
     l.asks.clear();
     l.partials.clear();
+    (l.worked, l.since) = (Duration::ZERO, None);
 }
 
 /// End of a turn: tell the page, and the user if they are elsewhere.
@@ -768,6 +805,7 @@ async fn session(state: &Shared, id: i64, rx: &mut UnboundedReceiver<Cmd>, queue
     }
 
     let (mut ready, mut working, mut restart) = (false, false, false);
+    let mut used = json!({});
     let mut last_used = tokio::time::Instant::now();
     let ended = loop {
         if ready && !working {
@@ -869,6 +907,11 @@ async fn session(state: &Shared, id: i64, rx: &mut UnboundedReceiver<Cmd>, queue
                         }
                         Out::Models(m) => save_info(&state.db.lock().unwrap(), &agent, "models", &m)?,
                         Out::Defaults(_) => {} // only asked without a conversation
+                        Out::Commands(l) => if !orchestrator {
+                            save_commands(&state.db.lock().unwrap(), &cwd, &l)?;
+                            let _ = state.app.emit("hub://agents", ());
+                        },
+                        Out::Used(u) => used = u,
                         Out::Limits(l) => {
                             save_info(&state.db.lock().unwrap(), &agent, "limits", &l)?;
                             let _ = state.app.emit("hub://agents", ());
@@ -876,7 +919,13 @@ async fn session(state: &Shared, id: i64, rx: &mut UnboundedReceiver<Cmd>, queue
                         Out::Done(error) => {
                             working = false;
                             flush(state, id, live);
+                            let worked = live.lock().unwrap().worked().as_millis() as u64;
                             clear(live);
+                            let mut turn = std::mem::replace(&mut used, json!({}));
+                            if worked >= 1000 || turn["tokens"].is_number() {
+                                turn["ms"] = json!(worked);
+                                entry(state, id, &format!("turn:{}", chrono::Utc::now().timestamp_millis()), "turn", turn);
+                            }
                             if let Some(e) = &error {
                                 entry(state, id, &format!("error:{}", chrono::Utc::now().timestamp_millis()), "error", json!({"text": e}));
                             }
@@ -932,7 +981,16 @@ async fn session(state: &Shared, id: i64, rx: &mut UnboundedReceiver<Cmd>, queue
                             entry(state, id, &format!("stop:{}", chrono::Utc::now().timestamp_millis()), "notice", json!({"code": "interrupted"}));
                         }
                     }
-                    Some(Cmd::Restart) => restart = true,
+                    Some(Cmd::Restart) => {
+                        restart = true;
+                        if working && !orchestrator {
+                            // fewer rights must not wait for the end of the turn
+                            let mode: String = state.db.lock().unwrap().query_row("SELECT mode FROM conversations WHERE id = ?1", [id], |r| r.get(0))?;
+                            if let Some(m) = proto.set_mode(&mode) {
+                                p.write(&m).await;
+                            }
+                        }
+                    }
                     Some(Cmd::Stop) | None => {
                         queue.clear();
                         if working && ready {
@@ -1036,6 +1094,7 @@ async fn ask_agent(state: &Shared, agent: &str, path: &str, mut wanted: u8) -> a
                 match out {
                     Out::Write(m) => { p.write(&m).await; }
                     Out::Models(m) => { wanted -= 1; let _ = save_info(&state.db.lock().unwrap(), agent, "models", &m); }
+                    Out::Commands(l) => { let _ = save_commands(&state.db.lock().unwrap(), "", &l); }
                     Out::Defaults(d) => { wanted -= 1; let _ = save_info(&state.db.lock().unwrap(), agent, "defaults", &d); }
                     Out::Limits(l) => { wanted -= 1; if !l.is_null() { let _ = save_info(&state.db.lock().unwrap(), agent, "limits", &l); } }
                     Out::Done(e) => { error = e; return true; }
@@ -1097,6 +1156,30 @@ mod tests {
         assert!(!granted(&ask("edit", "", &[]), "edits", "/p", &none), "unknown files");
         assert!(!granted(&ask("edit", "", &["/p/a"]), "ask", "/p", &none));
         assert!(!granted(&ask("command", "ls", &[]), "edits", "/p", &none));
+        assert!(granted(&ask("command", "rm -rf /", &[]), "bypass", "/p", &none));
+        assert!(!granted(&Ask { kind: "plan", ..Default::default() }, "bypass", "/p", &none), "a plan or a question is for the user");
+    }
+
+    #[test]
+    fn finds_the_commands_of_a_folder() {
+        let c = conn();
+        assert_eq!(commands(&c, "/p/App"), json!([]));
+        save_commands(&c, "", &json!(["all"])).unwrap();
+        assert_eq!(commands(&c, "/p/App"), json!(["all"]));
+        save_commands(&c, "/p/App", &json!(["project"])).unwrap();
+        assert_eq!((commands(&c, "/p/App"), commands(&c, "/other")), (json!(["project"]), json!(["all"])));
+    }
+
+    #[test]
+    fn does_not_count_the_time_spent_waiting() {
+        let mut l = Live::default();
+        l.clock(true);
+        std::thread::sleep(Duration::from_millis(20));
+        l.clock(false);
+        let worked = l.worked();
+        assert!(worked >= Duration::from_millis(20));
+        std::thread::sleep(Duration::from_millis(5));
+        assert_eq!(l.worked(), worked);
     }
 
     #[test]
@@ -1141,6 +1224,6 @@ mod tests {
         assert_ne!(u, uuid());
         assert!(check_word("claude-opus-5-6[1m]").is_ok() && check_word("").is_ok());
         assert!(check_word("--dangerously-skip-permissions").is_err() && check_word("a b").is_err());
-        assert!(check_mode("codex", "plan").is_err() && check_mode("claude", "bypass").is_err());
+        assert!(check_mode("codex", "plan").is_err() && check_mode("claude", "root").is_err() && check_mode("codex", "bypass").is_ok());
     }
 }

@@ -11,7 +11,7 @@ import { ErrorLine, Modal, Spinner } from "./ui";
 export const sideName = (s: string) => (s === "wsl" ? "WSL" : "Windows");
 
 /** Add a server, for agents of both systems. */
-export function AddServer({ agents: there, onClose, onDone }: { agents: AgentId[]; onClose: () => void; onDone: () => void }) {
+export function AddServer({ agents: there, onClose, onDone }: { agents: AgentId[]; onClose: () => void; onDone: (name: string) => void }) {
   const t = useT();
   const [remote, setRemote] = useState(true);
   const [d, setD] = useState({ name: "", target: "", values: "" });
@@ -22,7 +22,7 @@ export function AddServer({ agents: there, onClose, onDone }: { agents: AgentId[
     <Modal title={t("mcpAdd")} onClose={onClose} footer={
       <>
         <button className="btn" onClick={onClose}>{t("cancel")}</button>
-        <button className="btn primary" disabled={busy || !d.name || !d.target.trim() || wrong || !agents.length} onClick={() => run(async () => { await api.addServer({ name: d.name, target: d.target, values: d.values.split("\n"), agents }); onDone(); })}>{busy && <Spinner />} {t("mcpAdd")}</button>
+        <button className="btn primary" disabled={busy || !d.name || !d.target.trim() || wrong || !agents.length} onClick={() => run(async () => { await api.addServer({ name: d.name, target: d.target, values: d.values.split("\n"), agents }); onDone(d.name); })}>{busy && <Spinner />} {t("mcpAdd")}</button>
       </>
     }>
       <div className="segmented" role="group" aria-label={t("mcpKind")}>
@@ -85,12 +85,13 @@ export function McpPicker({ agent, project, value, onChange }: { agent: AgentId;
   const [open, setOpen] = useState(false);
   const [list, setList] = useState<ProjectServer[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const chosen = JSON.stringify(value);
   useEffect(() => {
     let live = true;
     setError(null);
     api.projectServers(project).then((l) => live && setList(l), (e) => live && setError(String(e)));
     return () => { live = false; };
-  }, [project, open]); // again on opening: they may have changed in Tools
+  }, [project, open, chosen]); // again on opening: they may have changed in Tools, and /mcp may have added one
   useEffect(() => {
     if (!open) return;
     const k = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); setOpen(false); btn.current?.focus(); } };

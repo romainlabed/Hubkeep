@@ -9,7 +9,7 @@ import { quotaRefresh } from "./lib/agents";
 import { nav } from "./lib/nav";
 import { useProjectIcons } from "./lib/projectIcon";
 import { LangContext, translate } from "./lib/i18n";
-import { ChatPage } from "./pages/Chat";
+import { ChatBarContext, ChatPage } from "./pages/Chat";
 import { AssistantPage } from "./pages/Assistant";
 import { Dashboard } from "./pages/Dashboard";
 import { InboxPage, RecapsPage } from "./pages/Misc";
@@ -103,6 +103,7 @@ export default function App() {
 
   return (
     <LangContext.Provider value={settings.language}>
+    <ChatBarContext.Provider value={settings.chat_bar}>
       <div className="app">
         <TitleBar dash={dash.data} bar={settings.top_bar} theme={theme} onTheme={toggleTheme} go={go} />
         <div className="body">
@@ -139,6 +140,7 @@ export default function App() {
         )}
         {capture && <CaptureModal key={capture.id} onClose={() => setCapture(null)} defaultProject={defaultProject} initialFiles={capture.files} autoTriage={settings.auto_triage} />}
       </div>
+    </ChatBarContext.Provider>
     </LangContext.Provider>
   );
 }

@@ -580,6 +580,11 @@ pub fn agents_info(state: State<Shared>) -> R<Vec<Value>> {
 }
 
 #[tauri::command]
+pub fn agent_commands(state: State<Shared>, cwd: String) -> Value {
+    convo::commands(&state.db.lock().unwrap(), &cwd)
+}
+
+#[tauri::command]
 pub async fn refresh_agents(state: State<'_, Shared>) -> R<()> {
     convo::refresh(state.inner().clone()).await.map_err(e)
 }
@@ -734,8 +739,8 @@ async fn off_thread<T: Send + 'static>(state: State<'_, Shared>, f: impl FnOnce(
 }
 
 #[tauri::command]
-pub async fn list_skills(state: State<'_, Shared>) -> R<Value> {
-    off_thread(state, |s| skills::list(s)).await
+pub async fn list_skills(state: State<'_, Shared>, convo: Option<i64>) -> R<Value> {
+    off_thread(state, move |s| skills::list(s, convo)).await
 }
 
 #[tauri::command]

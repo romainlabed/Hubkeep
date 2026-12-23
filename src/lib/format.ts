@@ -29,6 +29,13 @@ export function usd(n: number, lang: Lang): string {
   return new Intl.NumberFormat(lang, { style: "currency", currency: "USD", currencyDisplay: "narrowSymbol" }).format(n);
 }
 
+/** 134000 -> "2 min 14 s" */
+export function precise(ms: number): string {
+  const s = Math.floor(ms / 1000);
+  if (s >= 3600) return duration(ms);
+  return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, "0")} s`;
+}
+
 /** 5400000 -> "1 h 30 min" */
 export function duration(ms: number): string {
   const min = Math.round(ms / 60_000);
