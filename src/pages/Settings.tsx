@@ -212,7 +212,7 @@ export function SettingsPage({ settings, onChange, tab }: { settings: Settings; 
                 <button className="btn small ghost" onClick={() => set("capture_keys", [...s.capture_keys, ""])}><Plus size={14} /> {tr(L("Add a key combo", "Ajouter un combo de touches"))}</button>
               </div>
             ), L("Sent in order once the capture window is open, e.g. Win+H to start Windows voice typing.", "Envoyés dans l'ordre une fois la fenêtre de capture ouverte, ex. Win+H pour lancer la saisie vocale de Windows."))}
-            {toggle("auto_triage", L("Let the assistant triage each new note", "Faire trier chaque nouvelle note par l'assistant"), L("Picks the project, the kind and a title, and rewrites the note as a prompt an agent can take over through MCP. Your original note is kept. Needs an API key.", "Choisit le projet, le type et un titre, et réécrit la note en prompt qu'un agent peut reprendre via le MCP. Ta note d'origine est gardée. Nécessite une clé API."))}
+            {toggle("auto_triage", L("Let the assistant triage each new note", "Faire trier chaque nouvelle note par l'assistant"), L("Picks the project, the kind and a title, and rewrites the note as a prompt an agent can take over through MCP. Your original note is kept. No API key: it runs on the assistant's tool and your own plan, and does not start above the usage limit set in the Assistant section.", "Choisit le projet, le type et un titre, et réécrit la note en prompt qu'un agent peut reprendre via le MCP. Ta note d'origine est gardée. Aucune clé API : il utilise l'outil de l'assistant, sur ton abonnement, et ne démarre pas au-delà de la limite d'utilisation réglée dans la section Assistant."))}
           </>
         )}
 

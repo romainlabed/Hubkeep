@@ -213,6 +213,16 @@ try {
   expect("a text field keeps the browser's menu", (await rightClick(".canvas textarea")) && !(await opened()).length);
   await invoke("delete_module", { id: added.id });
 
+  // a floating panel stays open when something else scrolls by itself, as a conversation an agent writes in
+  await evaluate(`[...document.querySelectorAll("button.tb-text")].find((b) => b.textContent.includes("Agents")).click()`);
+  await sleep(300);
+  await evaluate(`(() => { const d = document.body.appendChild(document.createElement("div")); d.style.cssText = "height:20px;overflow:auto"; d.innerHTML = "<p style='height:200px'></p>"; d.scrollTop = 100; setTimeout(() => d.remove(), 100); })()`);
+  await sleep(300);
+  expect("the agents panel stays open when something else scrolls", await evaluate(`!!document.querySelector(".agents-panel")`));
+  await evaluate(`document.querySelector(".canvas").dispatchEvent(new MouseEvent("mousedown", { bubbles: true }))`);
+  await sleep(200);
+  expect("a click elsewhere closes it", !(await evaluate(`!!document.querySelector(".agents-panel")`)));
+
   // template
   const template = await invoke("save_template", { workspace: id, name: "Smoke" });
   const copy = await invoke("create_workspace", { project: P, name: "Copy", template });
