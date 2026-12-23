@@ -21,10 +21,12 @@ export function Popover({ anchor, onClose, children, width }: { anchor: HTMLElem
     const down = (e: MouseEvent) => {
       if (!ref.current?.contains(e.target as Node) && !("contains" in anchor && anchor.contains(e.target as Node))) onClose();
     };
+    // Under an element, only a scroll that moves it: an agent writing elsewhere scrolls its own log. At a point, any wheel outside the menu.
     const away = (e: Event) => {
-      if (!ref.current?.contains(e.target as Node)) onClose();
+      const t = e.target as Node;
+      if ("contains" in anchor ? t.contains(anchor) : !ref.current?.contains(t)) onClose();
     };
-    // At a point: the canvas cancels the mousedown of its middle button, and a chat scrolling by itself must not close the menu.
+    // At a point: the canvas cancels the mousedown of its middle button.
     const point = !("contains" in anchor);
     const [press, roll] = point ? ["pointerdown", "wheel"] as const : ["mousedown", "scroll"] as const;
     window.addEventListener(press, down, point);
