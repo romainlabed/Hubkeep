@@ -173,6 +173,46 @@ try {
   expect("nothing covers a zoomed terminal", await evaluate(`!document.querySelector(".terminal-cover")`));
   await invoke("delete_module", { id: term });
 
+  // right click: the app's menu, on an empty part of the canvas so that the new note is not pushed aside
+  await evaluate(`localStorage.setItem("hubkeep.view.${id}", JSON.stringify({ x: -20000, y: -20000, k: 1 }))`);
+  await evaluate(`document.querySelectorAll(".sidebar .nav")[0].click()`);
+  await sleep(300);
+  await evaluate(`document.querySelectorAll(".sidebar .nav")[2].click()`);
+  await until("projects", () => evaluate(`!!document.querySelector(".project-card")`));
+  const project_ = (await invoke("list_projects")).find((p) => p.id === P).name;
+  await evaluate(`[...document.querySelectorAll(".project-card")].find((c) => c.textContent.includes(${JSON.stringify(project_)})).click()`);
+  await until("canvas", () => evaluate(`!!document.querySelector(".canvas")`));
+  await sleep(500);
+  // true when the browser keeps its own menu
+  const rightClick = (sel, x = 300, y = 200) => evaluate(`(() => { const el = document.querySelector(${JSON.stringify(sel)}), r = document.querySelector(".canvas").getBoundingClientRect();
+    return el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: r.x + ${x}, clientY: r.y + ${y} })); })()`);
+  const opened = () => evaluate(`[...document.querySelectorAll(".canvas-menu .menu-item")].map((b) => b.textContent.trim())`);
+  const escape = () => evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
+  const native = await rightClick(".canvas");
+  await sleep(200);
+  expect("a right click on the canvas opens the app's menu", !native && (await opened()).includes("Note"), JSON.stringify(await opened()));
+  const before = new Set((await space(id)).modules.map((m) => m.id));
+  await evaluate(`[...document.querySelectorAll(".canvas-menu .menu-item")].find((b) => b.textContent.trim() === "Note").click()`);
+  const added = await until("the new note", async () => (await space(id)).modules.find((m) => !before.has(m.id)));
+  expect("its note is centred where the click was", Math.abs(added.x + added.w / 2 - 20300) < 2 && Math.abs(added.y + added.h / 2 - 20200) < 2, JSON.stringify(added));
+  await sleep(500);
+  await rightClick(`[data-module="${added.id}"] > header`);
+  await sleep(200);
+  expect("a header has its module's menu", (await opened()).length === 4, JSON.stringify(await opened()));
+  await escape();
+  await sleep(200);
+  expect("Escape closes it", !(await opened()).length);
+  const asks = await mod({ kind: "questions", x: 21000, y: 20000, config: { questions: [{ question: "Smoke?" }] } });
+  await until("the questions module", () => evaluate(`!!document.querySelector('[data-module="${asks}"]')`));
+  await rightClick(`[data-module="${asks}"] > header`);
+  await sleep(200);
+  expect("a questions module cannot be duplicated", (await opened()).length === 3 && !(await opened()).some((l) => /^(Duplicate|Dupliquer)$/.test(l)), JSON.stringify(await opened()));
+  await escape();
+  await sleep(200);
+  await invoke("delete_module", { id: asks });
+  expect("a text field keeps the browser's menu", (await rightClick(".canvas textarea")) && !(await opened()).length);
+  await invoke("delete_module", { id: added.id });
+
   // template
   const template = await invoke("save_template", { workspace: id, name: "Smoke" });
   const copy = await invoke("create_workspace", { project: P, name: "Copy", template });
