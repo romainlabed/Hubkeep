@@ -244,7 +244,7 @@ export type Conversation = {
   updated_at: string;
 };
 export type ToolData = { tool: string; act: string; title: string; status: "running" | "done" | "failed"; output?: string; exit?: number; diffs?: { path: string; diff: string }[] };
-export type EntryData = Partial<ToolData> & { text?: string; code?: string; files?: { name: string; mime: string; path: string }[] } & Partial<TurnData>;
+export type EntryData = Partial<ToolData> & { auto?: boolean; text?: string; code?: string; files?: { name: string; mime: string; path: string }[] } & Partial<TurnData>;
 /** What a turn used, and the whole conversation since its beginning, as far as the agent tells. */
 export type TurnData = { ms: number; tokens: number; input: number; cached: number; output: number; cost: number | null; total: { tokens: number; cost: number | null } };
 /** Something to type after a "/". */

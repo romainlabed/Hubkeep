@@ -196,6 +196,8 @@ const EntryView = memo(function EntryView({ e, agent, cwd, projectId }: { e: Ent
   const d = e.data;
   switch (e.kind) {
     case "user":
+      // written by Hubkeep: the agents an orchestrator waited for
+      if (d.auto) return <div className="line notice-line"><Glyph>⎿</Glyph><div>{t("oReport")}{d.text?.split("\n").filter((l) => l.startsWith("#")).map((l) => <div key={l}>{l}</div>)}</div></div>;
       return (
         <div className="line user">
           <Glyph>❯</Glyph>

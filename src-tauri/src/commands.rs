@@ -172,6 +172,8 @@ pub fn update_project(state: State<Shared>, id: i64, patch: Value) -> R<()> {
 #[tauri::command]
 pub fn delete_project(state: State<Shared>, id: i64) -> R<()> {
     let conversations = db::query(&state.db.lock().unwrap(), "SELECT id FROM conversations WHERE project_id = ?1", &[&id]).map_err(e)?;
+    // nothing is reported while they go: an orchestrator must not wake up
+    state.db.lock().unwrap().execute("UPDATE conversations SET report = 0 WHERE project_id = ?1", [id]).map_err(e)?;
     // stops their agents and removes their files; it takes the database lock itself
     for c in conversations {
         convo::delete(&state, c["id"].as_i64().unwrap_or(0)).map_err(e)?;
