@@ -189,7 +189,7 @@ for (const agent of only === "none" ? [] : only.split(",")) {
   try {
     const own = await invoke("create_workspace", { project: P, name: agent, template: null });
     await invoke("show_workspace", { project: P, id: own });
-    c = await invoke("start_orchestrator", { project: P, agent, model: MODELS[agent], effort: "low", files: [],
+    c = await invoke("start_orchestrator", { project: P, agent, model: MODELS[agent], effort: "low", mcp: {}, files: [],
       text: `Do exactly this with your tools, then answer DONE. 1) add_module of kind blocks titled "Tickets" with one donut block bound to the query {"source":"items","group_by":"status"}. 2) add_module of kind html titled "Hello" whose html shows the project name read from a query on the source "project". 3) start_agent on branch smoke/${agent}-${Date.now() % 100000} with agent "${agent}", model "${MODELS[agent]}" and the task: "Create the file hello.txt containing hello. Nothing else."` });
     let asked = 0;
     const d = await until("the orchestrator's turn", async () => {
