@@ -1,6 +1,6 @@
 [package]
 name = "hubkeep"
-version = "0.4.0"
+version = "0.5.0"
 description = "Hub for Claude Code agents and projects"
 edition = "2021"
 license = "MIT"
