@@ -38,7 +38,7 @@ const SECTIONS: [string, ReactNode, Txt][] = [
 
 const moveTo = <T,>(a: T[], from: number, to: number) => { const b = [...a]; b.splice(to, 0, ...b.splice(from, 1)); return b; };
 
-/** Drag the rows of a `data-rows` list by their grip. Followed with the pointer: Tauri keeps the drag and drop of the browser for itself on Windows. */
+/** Drag the rows of a `data-rows` list by their grip. Followed with the pointer: the rows move under it as it goes. */
 function useReorder<T>(items: T[], save: (items: T[]) => void) {
   const [live, setLive] = useState<{ items: T[]; at: number } | null>(null);
   const start = (e: React.PointerEvent, from: number) => {

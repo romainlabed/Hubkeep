@@ -80,6 +80,9 @@ function LabelPicker({ value, onChange, known }: { value: string[]; onChange: (v
   );
 }
 
+// a target takes tickets only: a file or a link dropped on it would open in place of the app
+const isItem = (e: React.DragEvent) => e.dataTransfer.types.includes("text/item");
+
 export function ItemCard({ item, onOpen, showProject }: { item: Item; onOpen: () => void; showProject?: boolean }) {
   const t = useT();
   return (
@@ -359,7 +362,7 @@ export function Issues({ projectId }: { projectId: number }) {
         const shut = folded.includes(s);
         return (
           <section key={s} className={`issue-group ${over === s ? "drop" : ""}`}
-            onDragOver={(e) => { e.preventDefault(); setOver(s); }}
+            onDragOver={(e) => { if (!isItem(e)) return; e.preventDefault(); setOver(s); }}
             onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setOver(null); }}
             onDrop={(e) => { setOver(null); const id = Number(e.dataTransfer.getData("text/item")); if (id) move(id, s); }}>
             <button className="group-head" aria-expanded={!shut} onClick={() => toggle(s)}>
@@ -403,7 +406,7 @@ export function Board({ projectId, columns }: { projectId: number | null; column
             <section
               key={status}
               className="column"
-              onDragOver={(e) => e.preventDefault()}
+              onDragOver={(e) => { if (isItem(e)) e.preventDefault(); }}
               onDrop={(e) => {
                 const id = Number(e.dataTransfer.getData("text/item"));
                 if (id) move(id, status);

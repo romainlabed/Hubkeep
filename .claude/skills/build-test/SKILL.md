@@ -47,6 +47,11 @@ Vérifier ensuite `curl -s http://127.0.0.1:<port>/health` (répond `hubkeep`). 
 
 Si `/health` ne répond pas alors que la fenêtre est ouverte, lire l'erreur stockée par l'app : relancer avec `$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--remote-debugging-port=9224'` puis évaluer via CDP (comme `scripts/shots.mjs`) `window.__TAURI_INTERNALS__.invoke('integration_status')` → champ `server_error`. Avec le WSL en `networkingMode=mirrored`, Windows bloque une plage de ports invisible dans `netstat`/`Get-NetTCPConnection`/`excludedportrange` (observé : ~45000–48715, dont 47821 → `os error 10048`). Tester un port avec `[System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback,<port>).Start()` en PowerShell, en choisir un libre, l'écrire dans `settings.json` app fermée, puis relancer. Le hook installé dans `~/.claude/settings.json` contient le port : le réinstaller depuis l'app après un changement. Si une version installée tourne déjà, l'instance unique ramène sa fenêtre au lieu de lancer le debug : la fermer depuis la zone de notification (Quit) d'abord. L'utilisateur ferme lui-même l'app (la croix la range dans la zone de notification).
 
+## Glisser-déposer
+
+- Le glisser-déposer HTML5 (`draggable`/`onDrop`) exige `"dragDropEnabled": false` sur la fenêtre (`tauri.conf.json`), sinon Tauri le garde pour lui sous Windows. Une zone ne prend que son type (`text/item`, `Files`) ; la garde de `main.tsx` refuse les fichiers et liens lâchés ailleurs.
+- Par CDP : `Input.setInterceptDrags`, souris jusqu'à `Input.dragIntercepted`, puis `Input.dispatchDragEvent`. Cela ne prouve pas le glisser à la vraie souris. Un fichier lâché ainsi n'est **jamais** ouvert par la fenêtre, même sans garde : vérifier `defaultPrevented` d'un `DragEvent` fabriqué, pas l'URL.
+
 ## Tester les tools MCP de bout en bout
 
 1. Instance de test fermée, écrire dans `%TEMP%\hubkeep-test\settings.json` : `port` libre (40822 a marché), `mcp_enabled: true`. Sans la clé `mcp_disabled_tools`, la valeur par défaut s'applique (`delete_item` désactivé).
