@@ -105,7 +105,11 @@ export default function App() {
       <div className={`app ${settings.capture_floating ? "has-fab" : ""}`}>
         <TitleBar dash={dash.data} bar={settings.top_bar} theme={theme} onTheme={toggleTheme} go={go} onCapture={settings.capture_in_bar ? openCapture : undefined} />
         <div className="body">
-          <Sidebar page={page} mini={canvas} go={go} onMode={(chat) => go(chat ? lastChat(localStorage.getItem(CHAT_KEY)) : hub.current)} dash={dash.data} onNewChat={() => setQuickChat(true)} />
+          <Sidebar page={page} mini={canvas} go={go} onMode={(chat) => go(chat ? lastChat(localStorage.getItem(CHAT_KEY)) : hub.current)} dash={dash.data} onNewChat={() => {
+            if (page.name !== "chat") return setQuickChat(true);
+            go({ name: "chat" });
+            document.querySelector<HTMLTextAreaElement>(".chat-main textarea")?.focus(); // already on that screen: show it answered
+          }} />
           <main className={`main ${page.name === "chat" ? "chat-main" : canvas ? "canvas-main" : ""}`}>
             <UpdateBanner enabled={settings.auto_update} />
             {page.name === "dashboard" && <Dashboard bar={settings.dashboard_linked ? settings.top_bar : settings.dashboard_bar} go={go} />}
