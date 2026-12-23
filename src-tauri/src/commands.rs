@@ -739,8 +739,8 @@ async fn off_thread<T: Send + 'static>(state: State<'_, Shared>, f: impl FnOnce(
 }
 
 #[tauri::command]
-pub async fn list_skills(state: State<'_, Shared>) -> R<Value> {
-    off_thread(state, |s| skills::list(s)).await
+pub async fn list_skills(state: State<'_, Shared>, convo: Option<i64>) -> R<Value> {
+    off_thread(state, move |s| skills::list(s, convo)).await
 }
 
 #[tauri::command]

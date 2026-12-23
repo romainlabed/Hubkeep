@@ -305,7 +305,8 @@ export type ModulePatch = Partial<Pick<CanvasModule, "title" | "x" | "y" | "w" |
 export type SkillAt = { owner: string; dir: string; name: string };
 export type SkillPlace = { at: SkillAt; hash: string; files: number; agents: AgentId[] };
 export type Skill = { name: string; description: string; drift: boolean; places: SkillPlace[] };
-export type SkillList = { sides: string[]; dirs: string[]; skills: Skill[] };
+/** `here`: owner standing for the copy of the project a conversation works in. */
+export type SkillList = { here: string | null; sides: string[]; dirs: string[]; skills: Skill[] };
 
 export type Server = {
   id: string;
@@ -351,7 +352,7 @@ export const api = {
   sendMessage: (id: number, text: string, files: Upload[]) => invoke<void>("send_message", { id, text, files }),
   answerAsk: (id: number, ask: string, answer: { allow: boolean; always?: boolean; answers?: Record<string, string[]> }) => invoke<boolean>("answer_ask", { id, ask, answer }),
   interruptConversation: (id: number) => invoke<boolean>("interrupt_conversation", { id }),
-  updateConversation: (id: number, patch: { title?: string; archived?: boolean; model?: string; effort?: string; mode?: ChatMode; mcp?: Record<string, boolean> }) => invoke<void>("update_conversation", { id, patch }),
+  updateConversation: (id: number, patch: { title?: string; archived?: boolean; model?: string; effort?: string; mode?: ChatMode; mcp?: Record<string, boolean>; restart?: boolean }) => invoke<void>("update_conversation", { id, patch }),
   deleteConversation: (id: number) => invoke<void>("delete_conversation", { id }),
   viewConversations: (ids: number[]) => invoke<void>("view_conversations", { ids }),
   adoptSession: (id: string) => invoke<number>("adopt_session", { id }),
@@ -378,7 +379,8 @@ export const api = {
   writeTerminal: (module: number, data: string) => invoke<void>("write_terminal", { module, data }),
   resizeTerminal: (module: number, cols: number, rows: number) => invoke<void>("resize_terminal", { module, cols, rows }),
   closeTerminal: (module: number) => invoke<void>("close_terminal", { module }),
-  listSkills: () => invoke<SkillList>("list_skills"),
+  /** `convo`: also those of the copy of the project it works in. */
+  listSkills: (convo?: number) => invoke<SkillList>("list_skills", { convo }),
   readSkill: (at: SkillAt) => invoke<{ text: string; files: string[]; path: string }>("read_skill", { at }),
   saveSkill: (at: SkillAt, before: string, text: string) => invoke<void>("save_skill", { at, before, text }),
   createSkill: (owner: string, name: string, description: string, body: string) => invoke<void>("create_skill", { owner, name, description, body }),

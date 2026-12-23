@@ -17,7 +17,7 @@ const WRITTEN: usize = 2;
 /// Where a copy of a skill is.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct At {
-    pub owner: String, // "wsl", "windows" or a project's id
+    pub owner: String, // "wsl", "windows", a project's id, or "c" and the id of a conversation in a copy of its project
     pub dir: String,
     pub name: String,
 }
@@ -128,7 +128,17 @@ fn families(found: Vec<Found>, copies: &[(String, String, String)]) -> Vec<Vec<F
     out
 }
 
+/// The copy of the project (a worktree Hubkeep made) a conversation works in, if it does.
+fn copy_path(state: &AppState, convo: i64) -> Option<String> {
+    let sql = "SELECT c.cwd, p.path FROM conversations c JOIN projects p ON p.id = c.project_id WHERE c.id = ?1";
+    let (cwd, project): (String, String) = state.db.lock().unwrap().query_row(sql, [convo], |r| Ok((r.get(0)?, r.get(1)?))).ok()?;
+    cwd.starts_with(&format!("{}.worktrees/", project.trim_end_matches('/'))).then_some(cwd)
+}
+
 fn project_path(state: &AppState, owner: &str) -> anyhow::Result<String> {
+    if let Some(id) = owner.strip_prefix('c') {
+        return copy_path(state, id.parse()?).ok_or_else(|| anyhow::anyhow!("unknown conversation {id}"));
+    }
     Ok(state.db.lock().unwrap().query_row("SELECT path FROM projects WHERE id = ?1", [owner.parse::<i64>()?], |r| r.get(0))?)
 }
 
@@ -156,7 +166,7 @@ fn backup(state: &AppState, at: &At) -> String {
     format!("{}/skill-backups/{when}/{}{}/{}", paths::windows_to_wsl(&state.data_dir.to_string_lossy()), at.owner, at.dir.replace('/', "-"), at.name)
 }
 
-pub fn list(state: &AppState) -> anyhow::Result<Value> {
+pub fn list(state: &AppState, convo: Option<i64>) -> anyhow::Result<Value> {
     let (projects, copies) = {
         let conn = state.db.lock().unwrap();
         let copies = db::query(&conn, "SELECT name, source, target FROM skill_copies", &[])?;
@@ -167,6 +177,8 @@ pub fn list(state: &AppState) -> anyhow::Result<Value> {
     let homes = homes::homes(state);
     let mut owners: Vec<(String, String)> = homes.iter().map(|(side, h)| (side.to_string(), state.win_path(h))).collect();
     owners.extend(projects.iter().map(|p| (p["id"].to_string(), state.win_path(&s(p, "path")))));
+    let here = convo.and_then(|id| Some((format!("c{id}"), copy_path(state, id)?)));
+    owners.extend(here.iter().map(|(o, p)| (o.clone(), state.win_path(p))));
     // one thread each: reading a WSL folder from Windows is mostly waiting
     let found: Vec<Found> = std::thread::scope(|t| {
         let all: Vec<_> = owners.iter().map(|(o, p)| t.spawn(move || scan(Path::new(p), o))).collect();
@@ -178,7 +190,7 @@ pub fn list(state: &AppState) -> anyhow::Result<Value> {
         "drift": g.iter().any(|f| f.hash != g[0].hash),
         "places": g.iter().map(|f| json!({"at": f.at, "hash": f.hash, "files": f.files, "agents": DIRS.iter().find(|(d, _)| *d == f.at.dir).map(|(_, a)| a)})).collect::<Vec<_>>(),
     })).collect();
-    Ok(json!({"sides": homes.iter().map(|(s, _)| s).collect::<Vec<_>>(), "dirs": DIRS[..WRITTEN].iter().map(|(d, _)| d).collect::<Vec<_>>(), "skills": skills}))
+    Ok(json!({"here": here.map(|h| h.0), "sides": homes.iter().map(|(s, _)| s).collect::<Vec<_>>(), "dirs": DIRS[..WRITTEN].iter().map(|(d, _)| d).collect::<Vec<_>>(), "skills": skills}))
 }
 
 pub fn read(state: &AppState, at: &At) -> anyhow::Result<Value> {
@@ -246,7 +258,7 @@ mv "$t" "$2""#;
         homes::sh(state, SCRIPT, &[&path(state, from)?, &path(state, at)?, &backup(state, at)], "")?;
     }
     let conn = state.db.lock().unwrap();
-    for at in to.iter().filter(|a| a.owner != from.owner) {
+    for at in to.iter().filter(|a| a.owner != from.owner && !a.owner.starts_with('c') && !from.owner.starts_with('c')) {
         conn.execute("INSERT OR IGNORE INTO skill_copies (name, source, target) VALUES (?1, ?2, ?3)", (&from.name, &from.owner, &at.owner))?;
     }
     Ok(())

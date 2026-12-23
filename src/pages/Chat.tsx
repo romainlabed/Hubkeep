@@ -6,6 +6,7 @@ import { Select, toast } from "../components/controls";
 import { RichMarkdown } from "../components/Readme";
 import type { Page } from "../components/Shell";
 import { McpPicker, type McpChoice } from "../components/Servers";
+import { useSlashTools } from "../components/slashTools";
 import { Empty, ErrorLine, ProjectLogo, Spinner } from "../components/ui";
 import { api, toUploads, type AgentCommand, type AgentId, type AgentInfo, type Ask, type ChatMode, type Conversation, type ConversationData, type Entry, type Settings, type Upload } from "../lib/api";
 import { AGENT_IDS, AgentLogo, AgentMark, AGENTS, defaultsOf, LimitPill, problemKind, refreshAgents, useAgents, UsePill } from "../lib/agents";
@@ -109,6 +110,12 @@ export function ConversationView({ id, agents, go, embedded, onInfo, onReset }: 
   const busyRef = useRef(busy);
   const commands = useCommands(data?.conversation.agent, data?.conversation.cwd, agents);
   busyRef.current = busy;
+  const patch = (p: Parameters<typeof api.updateConversation>[1]) => api.updateConversation(id, p).catch((e) => toast(String(e), true));
+  const { tools, modal } = useSlashTools({
+    agent: data?.conversation.agent ?? "claude", project: data?.conversation.project_id ?? null, convo: id,
+    mcp: JSON.parse(data?.conversation.mcp ?? "{}"), onMcp: (mcp) => patch({ mcp }),
+    onSkill: () => data?.conversation.agent === "antigravity" && patch({ restart: true }), // it reads its skills when it starts
+  });
 
   useLayoutEffect(() => {
     if (stick.current && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight;
@@ -128,7 +135,6 @@ export function ConversationView({ id, agents, go, embedded, onInfo, onReset }: 
   const { conversation: c, entries, asks } = data;
   const name = AGENTS[c.agent].name;
   const hidden = Math.max(0, entries.length - shown);
-  const patch = (p: Parameters<typeof api.updateConversation>[1]) => api.updateConversation(id, p).catch((e) => toast(String(e), true));
   const choice: Choice = c.role === "orchestrator" ? { model: c.model, effort: c.effort } : c;
   const clear = onReset ?? (() => go({ name: "chat", projectId: c.project_id ?? undefined, tab: c.project_id ? undefined : "none", agent: c.agent }));
   return (
@@ -146,13 +152,14 @@ export function ConversationView({ id, agents, go, embedded, onInfo, onReset }: 
           {c.state === "working" && <p className="convo-busy" role="status"><span className={`glyph ai-${c.agent}`}><AgentLogo agent={c.agent} /></span> {t("cBusy", { a: name })} <Elapsed start={data.start} /></p>}
         </div>
       </div>
-      <Composer draftKey={String(id)} slash={slashOf(t, c.agent, agents[c.agent], c.role === "orchestrator" ? [] : commands, choice, patch, clear)} quiet={embedded} agent={c.agent} busy={busy} onStop={() => api.interruptConversation(id)}
+      <Composer draftKey={String(id)} slash={slashOf(t, c.agent, agents[c.agent], c.role === "orchestrator" ? [] : commands, c.role === "orchestrator" ? [] : tools, choice, patch, clear)} quiet={embedded} agent={c.agent} busy={busy} onStop={() => api.interruptConversation(id)}
         onSend={async (text, files) => { stick.current = true; await api.sendMessage(id, text, files); }}
         placeholder={busy ? t("cQueue", { a: name }) : t("cPlaceholder", { a: name })}>
         <Choices agent={c.agent} info={agents[c.agent]} value={choice} onChange={patch} />
         {c.role !== "orchestrator" && <McpPicker agent={c.agent} project={c.project_id} value={JSON.parse(c.mcp)} onChange={(mcp) => patch({ mcp })} />}
       </Composer>
       <InfoBar c={c} info={agents[c.agent]} entries={entries} />
+      {modal}
     </div>
   );
 }
@@ -333,13 +340,14 @@ function AskCard({ ask, c }: { ask: Ask; c: Conversation }) {
 const drafts = new Map<string, { text: string; files: Upload[] }>(); // unsent messages, kept while the app is open
 
 /** Something to choose after a "/": sent to the agent as it is, unless Hubkeep does it itself (`run`, or one of `options`). */
-type Slash = { name: string; description: string; hint?: string; run?: () => void; options?: SlashOption[] };
-type SlashOption = { name: string; description: string; on: boolean; run: () => void };
+export type Slash = { name: string; description: string; hint?: string; run?: () => void; options?: SlashOption[]; open?: () => void; loading?: boolean };
+/** `write`: put in the message instead; `stay`: the menu stays open; `key`: when names can repeat. */
+export type SlashOption = { name: string; description: string; on: boolean; run?: () => void; write?: string; stay?: boolean; group?: string; key?: string };
 
 // done by Hubkeep, or only of use in a terminal
-const NOT_HERE = new Set(["model", "effort", "clear", "rename", "color", "focus", "agents", "heapdump", "workflow-launch-exec", "extra-usage"]);
+const NOT_HERE = new Set(["model", "effort", "clear", "mcp", "skills", "rename", "color", "focus", "agents", "heapdump", "workflow-launch-exec", "extra-usage"]);
 
-function slashOf(t: ReturnType<typeof useT>, agent: AgentId, info: AgentInfo | undefined, commands: AgentCommand[], value: Choice, onChange: (p: Partial<Choice>) => void, onClear?: () => void): Slash[] {
+function slashOf(t: ReturnType<typeof useT>, agent: AgentId, info: AgentInfo | undefined, commands: AgentCommand[], tools: Slash[], value: Choice, onChange: (p: Partial<Choice>) => void, onClear?: () => void): Slash[] {
   const d = defaultsOf(info, value.model);
   const pick = <K extends keyof Choice>(k: K, v: Choice[K], name: string, description = "") => ({ name, description, on: value[k] === v, run: () => onChange(k === "model" ? withModel(info, value, v as string) : { [k]: v }) });
   return [
@@ -348,6 +356,7 @@ function slashOf(t: ReturnType<typeof useT>, agent: AgentId, info: AgentInfo | u
     ...(d.efforts?.length ? [{ name: "effort", description: t("sEffort"), options: [pick("effort", "", t("cDefaultEffort"), d.effort ?? ""), ...d.efforts.map((e) => pick("effort", e, e))] }] : []),
     ...(value.mode ? [{ name: "permissions", description: t("sPermissions"), options: modesOf(agent).map((m) => pick("mode", m, t(MODES[m]), t(MODE_HINTS[m]))) }] : []),
     ...(value.mode && agent !== "codex" ? [{ name: "plan", description: t("sPlan"), run: () => onChange({ mode: "plan" }) }] : []),
+    ...tools,
     ...commands.filter((c) => !NOT_HERE.has(c.name)),
   ];
 }
@@ -368,10 +377,10 @@ function useCommands(agent: AgentId | undefined, cwd: string | undefined, agents
 function slashRows(slash: Slash[], text: string): { of?: Slash; rows: (Slash | SlashOption)[] } {
   const [, name, rest] = /^\/(\S*)(?: (.*))?$/.exec(text) ?? [];
   if (name === undefined) return { rows: [] };
-  const fits = <T extends { name: string }>(list: T[], q: string) => {
+  const fits = <T extends { name: string; group?: string }>(list: T[], q: string) => {
     const rank = (n: string) => (n === q ? 0 : n.startsWith(q) ? 1 : n.includes(q) ? 2 : 3);
     const ranked = list.map((x) => ({ x, r: rank(x.name.toLowerCase()) })).filter((x) => x.r < 3);
-    return ranked.sort((a, b) => a.r - b.r).map((x) => x.x);
+    return (list[0]?.group ? ranked : ranked.sort((a, b) => a.r - b.r)).map((x) => x.x);
   };
   if (rest === undefined) return { rows: fits(slash, name.toLowerCase()) };
   const of = slash.find((c) => c.options && c.name === name);
@@ -393,11 +402,16 @@ export function Composer({ draftKey, slash = [], initial, agent, busy, disabled,
   const drop = useFileDrop(add);
   useEffect(() => { drafts.set(draftKey, { text, files }); }, [draftKey, text, files]);
   const [shut, setShut] = useState<string | null>(null); // the text for which the menu was closed
-  const [active, setActive] = useState(0);
+  const [cursor, setCursor] = useState<string | null>(null); // by key: the list may change under it
   const menu = useRef<HTMLDivElement>(null);
   const { of, rows: fitting } = slashRows(slash, text);
   const rows = shut === text ? [] : fitting;
-  const write = (x: string) => { setText(x); setActive(0); setShut(null); };
+  const keyOf = (r: Slash | SlashOption) => ("key" in r && r.key) || r.name;
+  const active = Math.max(0, rows.findIndex((r) => keyOf(r) === cursor));
+  const write = (x: string) => { setText(x); setCursor(null); setShut(null); };
+  const openRef = useRef(of?.open);
+  openRef.current = of?.open;
+  useEffect(() => { openRef.current?.(); }, [of?.name]);
   useEffect(() => { menu.current?.querySelector(".active")?.scrollIntoView({ block: "nearest" }); }, [active, text]);
   // a command of ours is not a message for the agent
   const ready = !sending && !disabled && !of && (!!text.trim() || files.length > 0);
@@ -408,7 +422,12 @@ export function Composer({ draftKey, slash = [], initial, agent, busy, disabled,
     setFiles([]);
   });
   const choose = (r: Slash | SlashOption, complete = false) => {
-    if (r.run) { write(""); r.run(); }
+    if ("write" in r && r.write) { write(r.write); area.current?.focus(); }
+    else if (r.run) {
+      if ("stay" in r && r.stay) setCursor(keyOf(r));
+      else write("");
+      r.run();
+    }
     else if (("options" in r && r.options) || complete || ("hint" in r && r.hint && text !== `/${r.name}`)) { write(`/${r.name} `); area.current?.focus(); }
     else send(`/${r.name}`);
   };
@@ -425,14 +444,18 @@ export function Composer({ draftKey, slash = [], initial, agent, busy, disabled,
           ))}
         </div>
       )}
-      {rows.length > 0 && (
+      {(rows.length > 0 || (of?.loading && shut !== text)) && (
         <div ref={menu} id={menuId} className="slash-menu" role="listbox" aria-label={t("sMenu")} onMouseDown={(e) => e.preventDefault()}>
+          {!rows.length && <p><Spinner /></p>}
           {rows.map((r, i) => (
-            <div key={r.name} id={`${menuId}-${i}`} role="option" aria-selected={i === active} className={i === active ? "active" : ""} onMouseMove={() => setActive(i)} onClick={() => choose(r)}>
+            <Fragment key={keyOf(r)}>
+            {"group" in r && r.group && r.group !== (rows[i - 1] as SlashOption | undefined)?.group && <p role="presentation">{r.group}</p>}
+            <div id={`${menuId}-${i}`} role="option" aria-selected={i === active} className={i === active ? "active" : ""} onMouseMove={() => setCursor(keyOf(r))} onClick={() => choose(r)}>
               <b>{of ? r.name : `/${r.name}`}{"hint" in r && r.hint && <i> {r.hint}</i>}</b>
               <span>{r.description}</span>
               {"on" in r && r.on && <Check size={14} />}
             </div>
+            </Fragment>
           ))}
         </div>
       )}
@@ -443,7 +466,7 @@ export function Composer({ draftKey, slash = [], initial, agent, busy, disabled,
           onKeyDown={(e) => {
             if (rows.length && !e.nativeEvent.isComposing) {
               const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
-              const done = step ? () => setActive((active + step + rows.length) % rows.length)
+              const done = step ? () => setCursor(keyOf(rows[(active + step + rows.length) % rows.length]))
                 : e.key === "Escape" ? () => { e.stopPropagation(); setShut(text); }
                 : e.key === "Tab" && !e.shiftKey ? () => choose(rows[active], true)
                 : e.key === "Enter" && !e.shiftKey ? () => choose(rows[active]) : null;
@@ -550,6 +573,8 @@ export function NewConversation({ page, go, agents, settings, embedded }: { page
   const list = projects.data?.filter((p) => p.status !== "archived" || p.id === project) ?? [];
   const known = project === null || !projects.data || list.some((p) => p.id === project);
 
+  const { tools, modal } = useSlashTools({ agent, project: known ? project : null, later: copy && project !== null, mcp, onMcp: setMcp });
+
   const check = useCallback(() => {
     setChecking(true);
     refreshAgents().catch((e) => toast(String(e), true)).finally(() => setChecking(false));
@@ -596,11 +621,12 @@ export function NewConversation({ page, go, agents, settings, embedded }: { page
           )}
           {copy && known && project !== null && <input className="mono" autoFocus value={branch} placeholder="feat/…" aria-label={t("cBranch")} title={t("cBranch")} onChange={(e) => setBranch(e.target.value)} />}
         </div>
-        <Composer draftKey={draftKey} slash={slashOf(t, agent, info, commands, choice, change)} quiet={!!embedded} initial={page.draft} agent={agent} placeholder={t("cPlaceholder", { a: AGENTS[agent].name })} disabled={copy && project !== null && !branch.trim()} onSend={send}>
+        <Composer draftKey={draftKey} slash={slashOf(t, agent, info, commands, tools, choice, change)} quiet={!!embedded} initial={page.draft} agent={agent} placeholder={t("cPlaceholder", { a: AGENTS[agent].name })} disabled={copy && project !== null && !branch.trim()} onSend={send}>
           <Choices agent={agent} info={info} value={choice} onChange={change} />
           <McpPicker agent={agent} project={known ? project : null} value={mcp} onChange={setMcp} />
         </Composer>
         <InfoBar c={{ agent, model: choice.model, branch: copy && known && project !== null ? branch.trim() : null }} info={info} />
+        {modal}
       </div>
     </div>
   );

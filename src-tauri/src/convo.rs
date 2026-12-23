@@ -492,7 +492,7 @@ pub fn update(state: &AppState, id: i64, patch: &Value) -> anyhow::Result<()> {
         if patch["mcp"].is_object() {
             restart |= conn.execute("UPDATE conversations SET mcp = ?1 WHERE id = ?2 AND mcp != ?1", (patch["mcp"].to_string(), id))? > 0;
         }
-        restart
+        restart || patch["restart"] == true
     };
     if restart {
         tell(state, id, Cmd::Restart);
