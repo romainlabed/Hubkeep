@@ -1,11 +1,10 @@
 import { getVersion } from "@tauri-apps/api/app";
 import { openPath, openUrl } from "@tauri-apps/plugin-opener";
-import { check } from "@tauri-apps/plugin-updater";
 import { Bell, Bot, CheckCircle2, ChevronDown, ChevronRight, Copy, Download, GripVertical, Info, LayoutDashboard, MessagesSquare, Monitor, Network, Moon, NotebookText, PanelTop, Pipette, Palette, Plug, Plus, RotateCcw, Sun, TerminalSquare, X, XCircle, Zap } from "lucide-react";
 import { Fragment, ReactNode, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Select, ShortcutRecorder, Slider, toast } from "../components/controls";
-import { installUpdate } from "../components/UpdateBanner";
+import { RichMarkdown } from "../components/Readme";
 import { AgentDots, BAR_STATES, QuotaItem, QuotaTicker } from "../components/TopBar";
 import { ErrorLine, Spinner, StateBadge } from "../components/ui";
 import { AGENT_IDS, AgentMark, AGENTS, problemKind, refreshAgents, refreshStale, useAgents, UsePill } from "../lib/agents";
@@ -13,6 +12,7 @@ import { api, type AgentColors, type ChatBar, type ChatBarId, type ChatBarItem, 
 import { useAction } from "../lib/hooks";
 import { timeAgo } from "../lib/format";
 import { useLang, useT } from "../lib/i18n";
+import { checkForUpdate, install, useUpdate } from "../lib/updates";
 import { Choices, InfoBar, Problem } from "./Chat";
 
 // Settings carry many labels; they live here as [en, fr] to keep i18n.ts readable.
@@ -38,7 +38,7 @@ const SECTIONS: [string, ReactNode, Txt][] = [
 
 const moveTo = <T,>(a: T[], from: number, to: number) => { const b = [...a]; b.splice(to, 0, ...b.splice(from, 1)); return b; };
 
-/** Drag the rows of a `data-rows` list by their grip. Followed with the pointer: Tauri keeps the drag and drop of the browser for itself on Windows. */
+/** Drag the rows of a `data-rows` list by their grip. Followed with the pointer: the rows move under it as it goes. */
 function useReorder<T>(items: T[], save: (items: T[]) => void) {
   const [live, setLive] = useState<{ items: T[]; at: number } | null>(null);
   const start = (e: React.PointerEvent, from: number) => {
@@ -451,22 +451,35 @@ function AssistantSection({ s, set, tr, field, slide, toggle }: Common) {
 }
 
 function UpdatesSection({ tr, toggle }: Common) {
-  const [state, setState] = useState<string | null>(null);
+  const t = useT();
+  const { update, installing, error } = useUpdate();
+  const [version, setVersion] = useState("");
+  const [upToDate, setUpToDate] = useState(false);
   const a = useAction();
+  useEffect(() => { getVersion().then(setVersion); }, []);
   return (
     <>
       <h2>{tr(L("Updates", "Mises à jour"))}</h2>
       {toggle("auto_update", L("Check for updates automatically", "Vérifier les mises à jour automatiquement"), L("Updates come from GitHub releases and are signed.", "Les mises à jour viennent des releases GitHub et sont signées."))}
+      <p className="row muted">{tr(L("Installed version:", "Version installée :"))} {version}</p>
       <div className="row gap">
-        <button className="btn" disabled={a.busy} onClick={() => a.run(async () => {
-          const u = await check();
-          if (!u) return setState(tr(L("You are up to date.", "Tu es à jour.")));
-          setState(tr(L(`Installing ${u.version}…`, `Installation de ${u.version}…`)));
-          await installUpdate(u);
+        <button className="btn" disabled={a.busy || installing} onClick={() => a.run(async () => {
+          setUpToDate(false);
+          setUpToDate(!(await checkForUpdate()));
         })}>{a.busy && <Spinner />} {tr(L("Check now", "Vérifier maintenant"))}</button>
-        {state && <span className="muted">{state}</span>}
+        {upToDate && !update && <span className="muted">{tr(L("You are up to date.", "Tu es à jour."))}</span>}
       </div>
       <ErrorLine error={a.error} />
+      {update && (
+        <div className="panel">
+          <strong>{t("updateAvailable", { v: update.version })}</strong>
+          {update.body && <RichMarkdown text={update.body} />}
+          <div className="row gap">
+            <button className="btn primary" disabled={installing} onClick={install}>{installing && <Spinner />} {t("installRestart")}</button>
+          </div>
+          <ErrorLine error={error} />
+        </div>
+      )}
     </>
   );
 }

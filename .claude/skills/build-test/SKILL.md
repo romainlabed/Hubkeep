@@ -47,6 +47,15 @@ Vérifier ensuite `curl -s http://127.0.0.1:<port>/health` (répond `hubkeep`). 
 
 Si `/health` ne répond pas alors que la fenêtre est ouverte, lire l'erreur stockée par l'app : relancer avec `$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--remote-debugging-port=9224'` puis évaluer via CDP (comme `scripts/shots.mjs`) `window.__TAURI_INTERNALS__.invoke('integration_status')` → champ `server_error`. Avec le WSL en `networkingMode=mirrored`, Windows bloque une plage de ports invisible dans `netstat`/`Get-NetTCPConnection`/`excludedportrange` (observé : ~45000–48715, dont 47821 → `os error 10048`). Tester un port avec `[System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback,<port>).Start()` en PowerShell, en choisir un libre, l'écrire dans `settings.json` app fermée, puis relancer. Le hook installé dans `~/.claude/settings.json` contient le port : le réinstaller depuis l'app après un changement. Si une version installée tourne déjà, l'instance unique ramène sa fenêtre au lieu de lancer le debug : la fermer depuis la zone de notification (Quit) d'abord. L'utilisateur ferme lui-même l'app (la croix la range dans la zone de notification).
 
+## Glisser-déposer
+
+- Le glisser-déposer HTML5 (`draggable`/`onDrop`) exige `"dragDropEnabled": false` sur la fenêtre (`tauri.conf.json`), sinon Tauri le garde pour lui sous Windows. Une zone ne prend que son type (`text/item`, `Files`) ; la garde de `main.tsx` refuse les fichiers et liens lâchés ailleurs.
+- Par CDP : `Input.setInterceptDrags`, souris jusqu'à `Input.dragIntercepted`, puis `Input.dispatchDragEvent`. Cela ne prouve pas le glisser à la vraie souris. Un fichier lâché ainsi n'est **jamais** ouvert par la fenêtre, même sans garde : vérifier `defaultPrevented` d'un `DragEvent` fabriqué, pas l'URL.
+
+## Mises à jour
+
+Ne jamais cliquer « Installer » sur une instance de test (l'installeur écraserait l'app de l'utilisateur). Simuler une ancienne version avec `--config <fichier contenant {"version":"0.0.1"}>` au build ; hors ligne : `HTTPS_PROXY=http://127.0.0.1:9` au lancement.
+
 ## Tester les tools MCP de bout en bout
 
 1. Instance de test fermée, écrire dans `%TEMP%\hubkeep-test\settings.json` : `port` libre (40822 a marché), `mcp_enabled: true`. Sans la clé `mcp_disabled_tools`, la valeur par défaut s'applique (`delete_item` désactivé).
@@ -112,10 +121,14 @@ Architecture : `agents.rs` ne fait que traduire (testable avec des messages enre
 - De bout en bout, sur l'instance isolée lancée avec `--remote-debugging-port=9226`, port 51234, et un petit dépôt Git jetable enregistré comme projet : copier `scripts/workspace-smoke.mjs` dans `%TEMP%`, puis `node.exe workspace-smoke.mjs <id projet> none` (~20 s : glisser, isolation d'un module HTML, terminal, templates) ou `… <id projet> claude,codex,antigravity` (~20 s de plus par agent, modèles économiques, sur les abonnements de l'utilisateur).
 - L'app Hubkeep de l'utilisateur, si elle tourne, enregistre le dépôt jetable comme projet à cause des hooks de Claude : lui dire lequel supprimer.
 - Ne jamais lancer le test pendant qu'une compilation a échoué : il tournerait sur l'ancien binaire.
+- Plusieurs agents partagent `/tmp` : jamais de script sous un nom générique (`/tmp/hk-edit.py`). Un agent a exécuté le script d'un autre, qui a modifié le mauvais worktree (2026-12-23). Utiliser le scratchpad de sa session ou `mktemp`, et des chemins absolus dans les scripts d'édition.
+- Souris dans les terminaux zoomés (`TerminalView.tsx`, `unzoom`) : le test ci-dessus vérifie une sélection dézoomée. Pièges d'un test CDP : xterm ajoute à une sélection d'une ligne un bloc `.xterm-selection > div` de hauteur nulle ; ne pas lire le presse-papiers (`navigator.clipboard.readText` bloque), remplacer `writeText` dans la page ; `printf '\e[?1000h\e[?1006h'; cat -v` montre la cellule reçue par une application qui capte la souris.
+- Agent dans un terminal sur un dossier jetable : la demande de confiance de Claude Code propose « No » par défaut (flèche bas puis Entrée).
 
 Pièges vérifiés :
 - **ConPTY demande la position du curseur (`ESC[6n`) et attend la réponse** avant de lancer le programme : `pty.rs` répond lui-même, sinon un terminal ouvert sans page affichée reste vide.
 - **Tauri injecte son pont (`__TAURI_INTERNALS__`, `ipc`) dans toutes les iframes**, même sandboxées. L'isolation d'un module HTML tient à la CSP de son document (`default-src 'none'`) et au `frame-src 'none'` d'`index.html` (sinon il ferait sortir des données en changeant d'adresse) : ne retirer ni l'un ni l'autre.
 - Antigravity présente un outil MCP comme une commande (`call_mcp_tool`, avec `ServerName`/`ToolName`) : `agents.rs` le renomme `mcp__<serveur>__<outil>`.
 - Deux instances sur le même port : la seconde démarre quand même, mais son orchestrateur n'aurait pas ses outils (il refuse maintenant de démarrer). Donner un port à chacune et vérifier `/health` ; dans `settings.json`, modifier le JSON avec un vrai parseur, l'app le réécrit avec des espaces.
+- Module « Questions » (vérifié le 2026-12-23) : demander à l'orchestrateur (`start_orchestrator`, `haiku`) de poser trois questions, répondre par CDP, `Page.reload` au milieu, envoyer. Il lance ensuite volontiers un vrai agent de codage : appeler `stop_orchestrator` après l'essai. En plein travail : lui faire créer le module puis écrire une longue histoire dans le même tour, et envoyer pendant qu'il écrit.
 - L'utilisateur teste une instance pendant qu'on compile : renommer son `hubkeep.exe` (Windows le permet pendant qu'il tourne), puis compiler.

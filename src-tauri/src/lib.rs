@@ -355,6 +355,7 @@ pub fn run() {
             commands::add_module,
             commands::update_module,
             commands::delete_module,
+            commands::send_answers,
             commands::query_data,
             commands::list_templates,
             commands::save_template,

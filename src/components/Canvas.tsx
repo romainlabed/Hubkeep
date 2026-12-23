@@ -28,7 +28,7 @@ export function Canvas({ ref, viewKey, modules, onRect, onFront, onMenu, header,
   onFront: (id: number) => void;
   onMenu: (at: CanvasMenuAt) => void;
   header: (m: CanvasModule) => { className?: string; label: string; content: ReactNode };
-  body: (m: CanvasModule, zoomed: boolean) => ReactNode;
+  body: (m: CanvasModule) => ReactNode;
   empty: ReactNode;
   picked: (ids: number[], clear: () => void) => ReactNode; // what to do with the selected modules
   scenes: (current: number | undefined) => ReactNode; // bottom left; the scene on screen
@@ -281,7 +281,7 @@ export function Canvas({ ref, viewKey, modules, onRect, onFront, onMenu, header,
                 onDoubleClick={(e) => !e.shiftKey && !(e.target as Element).closest("button, input") && focus(m.id)}>
                 {h.content}
               </header>
-              <div className="module-body">{body(m, v.k !== 1)}</div>
+              <div className="module-body">{body(m)}</div>
               <Edges onDown={(e, side) => drag(e, marked.has(m.id) ? chosen : [m], side)} />
             </section>
           );

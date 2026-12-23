@@ -527,6 +527,8 @@ pub fn delete(state: &AppState, id: i64) -> anyhow::Result<()> {
         }
     }
     track(&conn, id, "ended")?;
+    // ids are used again: the answers must not go to the next conversation
+    conn.execute("UPDATE modules SET config = json_remove(config, '$.conversation_id') WHERE kind = 'questions' AND json_extract(config, '$.conversation_id') = ?1", [id])?;
     conn.execute("DELETE FROM conversations WHERE id = ?1", [id])?;
     drop(conn);
     state.emit_changed();
