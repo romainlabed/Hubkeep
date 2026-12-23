@@ -21,6 +21,7 @@ mod terminal;
 mod toast;
 mod tools;
 mod usage;
+mod widget;
 mod winctl;
 mod workspace;
 
@@ -274,6 +275,7 @@ pub fn run() {
                 eprintln!("shortcut already taken: {k}");
             }
             apply_autostart(&handle, settings.autostart);
+            widget::sync(&state);
             let minimized = settings.start_minimized || std::env::args().any(|a| a == "--minimized");
             if !minimized {
                 show_main(&handle);
@@ -281,6 +283,9 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if window.label() == widget::LABEL {
+                return widget::on_event(window, event);
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 let state = window.state::<Shared>();
                 if state.settings().close_to_tray {
@@ -348,6 +353,9 @@ pub fn run() {
             commands::refresh_agents,
             commands::item_prompt,
             commands::quit_app,
+            commands::widget_fit,
+            commands::widget_open,
+            commands::taskbar_light,
             commands::list_workspaces,
             commands::show_workspace,
             commands::create_workspace,

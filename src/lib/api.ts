@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { Page } from "../components/Shell";
 
 export type AgentColors = Record<"waiting" | "working" | "background" | "idle", string>;
 export type TopBar = {
@@ -40,6 +41,9 @@ export type Settings = {
   top_bar: TopBar;
   dashboard_bar: TopBar; // only its quota_* fields and `quotas`
   dashboard_linked: boolean; // the dashboard follows top_bar instead
+  widget: boolean; // the window over the Windows taskbar
+  widget_bar: TopBar;
+  widget_linked: boolean; // it follows top_bar instead
   chat_bar: ChatBar;
   quota_refresh_min: number;
   close_to_tray: boolean;
@@ -417,6 +421,9 @@ export const api = {
   projectServers: (project: number | null) => invoke<ProjectServer[]>("project_servers", { project }),
   setProjectServer: (projects: number[], name: string, on: boolean) => invoke<void>("set_project_server", { projects, name, on }),
   quitApp: () => invoke<void>("quit_app"),
+  widgetFit: (width: number, height: number) => invoke<void>("widget_fit", { width, height }),
+  widgetOpen: (page: Page) => invoke<void>("widget_open", { page }),
+  taskbarLight: () => invoke<boolean>("taskbar_light"),
   sessionUsage: (id: string) => invoke<SessionUsage | null>("session_usage", { id }),
   deleteSession: (id: string) => invoke<void>("delete_session", { id }),
   summarizeSession: (id: string) => invoke<string>("summarize_session", { id }),

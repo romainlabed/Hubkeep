@@ -4,7 +4,7 @@ const [project, only = "claude,codex,antigravity"] = process.argv.slice(2);
 const P = Number(project);
 const MODELS = { claude: "haiku", codex: "gpt-5.6-luna", antigravity: "gemini-helium" };
 const targets = await (await fetch("http://127.0.0.1:9226/json")).json();
-const ws = new WebSocket(targets.find((t) => t.type === "page").webSocketDebuggerUrl);
+const ws = new WebSocket(targets.find((t) => t.type === "page" && !t.url.endsWith("#widget")).webSocketDebuggerUrl);
 await new Promise((r) => ws.addEventListener("open", r));
 let n = 0; const pending = new Map();
 ws.addEventListener("message", (m) => { const d = JSON.parse(m.data); pending.get(d.id)?.(d); pending.delete(d.id); });

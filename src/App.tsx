@@ -6,7 +6,7 @@ import { QuickChat } from "./components/QuickChat";
 import { Sidebar, TitleBar, type Page } from "./components/Shell";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { api, type Settings, type Upload } from "./lib/api";
-import { useLive } from "./lib/hooks";
+import { useLive, useLook } from "./lib/hooks";
 import { quotaRefresh } from "./lib/agents";
 import { nav } from "./lib/nav";
 import { useProjectIcons } from "./lib/projectIcon";
@@ -65,6 +65,7 @@ export default function App() {
     const uns = [
       listen<number>("hub://open-chat", (e) => go({ name: "chat", chatId: e.payload })),
       listen<{ module: number; workspace: number; project: number }>("hub://open-module", ({ payload: m }) => go({ name: "project", projectId: m.project, workspaceId: m.workspace, moduleId: m.module })),
+      listen<Page>("hub://go", (e) => go(e.payload)), // a click in the widget
       listen<number>("hub://quit", (e) => setQuitting(e.payload)),
     ];
     return () => uns.forEach((u) => u.then((f) => f()));
@@ -81,19 +82,10 @@ export default function App() {
 
   useProjectIcons();
 
-  useEffect(() => {
-    if (!settings) return;
-    const root = document.documentElement;
-    root.dataset.theme = settings.theme === "system" ? (systemDark ? "dark" : "light") : settings.theme;
-    root.dataset.density = settings.density;
-    root.style.setProperty("--accent", settings.accent);
-    for (const [state, color] of Object.entries(settings.agent_colors)) root.style.setProperty(`--st-${state}`, color);
-    root.style.fontSize = `${settings.font_size}px`;
-    root.lang = settings.language;
-  }, [settings, systemDark]);
+  const theme = !settings || settings.theme === "system" ? (systemDark ? "dark" : "light") : settings.theme;
+  useLook(settings, theme);
 
   if (!settings) return null;
-  const theme = settings.theme === "system" ? (systemDark ? "dark" : "light") : settings.theme;
   const tr = (k: Parameters<typeof translate>[1], v?: Record<string, string | number>) => translate(settings.language, k, v);
   const toggleTheme = () => {
     const next = { ...settings, theme: theme === "dark" ? ("light" as const) : ("dark" as const) };

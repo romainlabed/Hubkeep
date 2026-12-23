@@ -1,5 +1,6 @@
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { Settings } from "./api";
 
 /** Load data and reload it whenever the backend reports a change (hooks, MCP, assistant). */
 export function useLive<T>(load: () => Promise<T>, deps: unknown[] = []) {
@@ -54,6 +55,20 @@ export function useAction() {
     }
   }, []);
   return { busy, error, run, setError };
+}
+
+/** Put the theme, the colors, the sizes and the language of the settings on the page. */
+export function useLook(settings: Settings | null, theme: "light" | "dark") {
+  useEffect(() => {
+    if (!settings) return;
+    const root = document.documentElement;
+    root.dataset.theme = theme;
+    root.dataset.density = settings.density;
+    root.style.setProperty("--accent", settings.accent);
+    for (const [state, color] of Object.entries(settings.agent_colors)) root.style.setProperty(`--st-${state}`, color);
+    root.style.fontSize = `${settings.font_size}px`;
+    root.lang = settings.language;
+  }, [settings, theme]);
 }
 
 /** "light" or "dark", as applied to the page. */

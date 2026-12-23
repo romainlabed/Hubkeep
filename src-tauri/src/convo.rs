@@ -1170,8 +1170,14 @@ async fn ask_agent(state: &Shared, agent: &str, path: &str, mut wanted: u8) -> a
     Ok(())
 }
 
-/// Look again at the three agents: installed, signed in, models, limits.
+/// Look again at the three agents: installed, signed in, models, limits. Asked again meanwhile (the window and the
+/// widget both do), it waits for the same reading.
 pub async fn refresh(state: Shared) -> anyhow::Result<()> {
+    static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let Ok(_one) = ONE.try_lock() else {
+        let _ = ONE.lock().await;
+        return Ok(());
+    };
     forget_path();
     let st = state.clone();
     let path = tokio::task::spawn_blocking(move || user_path(&st)).await??;

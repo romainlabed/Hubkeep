@@ -34,12 +34,9 @@ export function useAgents(): Partial<Record<AgentId, AgentInfo>> {
   return info;
 }
 
-let refreshing: Promise<void> | null = null;
-/** Read the agents again, all callers sharing one reading: it starts the three tools. */
-export function refreshAgents(): Promise<void> {
-  return (refreshing ??= api.refreshAgents().finally(() => { refreshing = null; }));
-}
-/** Minutes between two readings; App keeps it in step with the settings. */
+/** Read the agents again. It starts the three tools: the backend makes all callers, the widget too, share one reading. */
+export const refreshAgents = api.refreshAgents;
+/** Minutes between two readings; App and the widget keep it in step with the settings. */
 export const quotaRefresh = { min: 5 };
 /** The same, only when the last reading is older than that. */
 export async function refreshStale(): Promise<void> {
