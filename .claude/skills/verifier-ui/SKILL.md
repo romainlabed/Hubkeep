@@ -56,6 +56,7 @@ Intégration : hooks installés automatiquement avec un interrupteur pour les co
 
 ## Espace de travail
 
+- Clic droit sur le canvas = menu de l'app (`components/CanvasMenu.tsx`, ticket #33) : fond, module, scène, sélection. Le menu du navigateur reste sur les champs de saisie, liens, images, texte sélectionné, terminaux et orchestrateur. Une création depuis ce menu se fait au point cliqué sans bouger la vue. « Dupliquer » seulement pour les modules qui ne portent ni conversation ni session (`COPIABLE`). Seul le canvas est concerné.
 - Un projet s'ouvre sur l'onglet « Espace » (barre latérale réduite aux icônes) ; `flow-shots.mjs` le capture puis passe à « Vue d'ensemble ».
 - Vérifier avec des données (base de démo du skill `readme-media`) : sans elles les graphiques affichent « Pas encore de données ».
 - La barre de l'orchestrateur, en bas au centre, est un choix de l'utilisateur. « Tout voir » doit laisser tous les modules au-dessus d'elle (`BAR` dans `Canvas.tsx`).
