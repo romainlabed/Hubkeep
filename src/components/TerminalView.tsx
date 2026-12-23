@@ -13,7 +13,7 @@ const bytes = (b64: string) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)
 type Output = { id: number; data?: string; end?: number; over?: boolean };
 
 /** The terminal of a module. Its program runs in the backend: leaving the page does not stop it. */
-export default function TerminalView({ id, zoomed, onFocus }: { id: number; zoomed: boolean; onFocus: () => void }) {
+export default function TerminalView({ id, agent }: { id: number; agent: boolean }) {
   const t = useT();
   const theme = useTheme();
   const box = useRef<HTMLDivElement>(null);
@@ -58,8 +58,38 @@ export default function TerminalView({ id, zoomed, onFocus }: { id: number; zoom
         e.preventDefault();
         return false;
       }
+      // agents do not read what xterm sends for these: give them Ctrl+W and Alt+D. The shell's own configuration does.
+      if (agent && e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && (e.key === "Backspace" || e.key === "Delete")) {
+        if (e.type === "keydown") send(e.key === "Backspace" ? "\x17" : "\x1bd");
+        e.preventDefault();
+        return false;
+      }
       return true;
     });
+    // xterm mixes the scaled position of a zoomed canvas with its unscaled cells: unscale the pointer before xterm reads it
+    const el = box.current!;
+    let held = false; // a selection started here goes on outside the terminal
+    const unzoom = (e: MouseEvent) => {
+      const target = e.target as Element, inside = el.contains(target);
+      const bar = e.type.startsWith("pointer"); // the scrollbar drags with the pageX/pageY of pointer events
+      if (bar) {
+        if (!inside || !target.closest(".scrollbar")) return;
+      } else {
+        if (e.type === "mousemove" && !e.buttons) held = false;
+        const mine = held || (inside && (["mousedown", "contextmenu", "wheel"].includes(e.type) || (e.type !== "mouseup" && !e.buttons)));
+        if (e.type === "mousedown") held = inside;
+        if (e.type === "mouseup") held = false;
+        if (!mine || (e.type === "wheel" && e.ctrlKey)) return; // Ctrl + wheel zooms the canvas
+      }
+      const screen = el.querySelector<HTMLElement>(".xterm-screen");
+      if (!screen?.offsetWidth) return;
+      const r = screen.getBoundingClientRect(), k = r.width / screen.offsetWidth;
+      if (Math.abs(k - 1) < 0.01) return;
+      const x = r.left + (e.clientX - r.left) / k, y = r.top + (e.clientY - r.top) / k;
+      Object.defineProperties(e, bar ? { pageX: { value: x }, pageY: { value: y } } : { clientX: { value: x }, clientY: { value: y } });
+    };
+    const mouse = ["mousedown", "mousemove", "mouseup", "click", "dblclick", "auxclick", "contextmenu", "wheel", "pointerdown", "pointermove"] as const;
+    mouse.forEach((type) => window.addEventListener(type, unzoom, true));
     const show = (o: Output) => {
       if (o.over) setOver(true);
       else if (o.data) x.write(bytes(o.data));
@@ -85,7 +115,7 @@ export default function TerminalView({ id, zoomed, onFocus }: { id: number; zoom
       }, 80);
     });
     o.observe(box.current!);
-    return () => { live = false; clearTimeout(timer); o.disconnect(); un.then((f) => f()); x.dispose(); term.current = null; };
+    return () => { live = false; mouse.forEach((type) => window.removeEventListener(type, unzoom, true)); clearTimeout(timer); o.disconnect(); un.then((f) => f()); x.dispose(); term.current = null; };
   }, [id, run]);
 
   useEffect(() => {
@@ -102,8 +132,6 @@ export default function TerminalView({ id, zoomed, onFocus }: { id: number; zoom
     <div className="terminal">
       <ErrorLine error={error} />
       <div className="terminal-box" ref={box} />
-      {/* a zoomed terminal misplaces the pointer: click to come back to 100 % */}
-      {zoomed && !over && <button className="terminal-cover" aria-label={t("wTerminalZoom")} title={t("wTerminalZoom")} onClick={() => { onFocus(); term.current?.focus(); }} />}
       {over && (
         <div className="terminal-over">
           <span className="muted">{t("wTerminalOver")}</span>
