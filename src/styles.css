@@ -1374,7 +1374,6 @@ button.heat-cell { cursor: pointer; }
 .terminal { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 8px 2px 8px 10px; }
 .terminal-box { flex: 1; min-height: 0; overflow: hidden; }
 .terminal .xterm-viewport { background-color: transparent !important; }
-.terminal-cover { position: absolute; inset: 0; border: 0; background: transparent; cursor: zoom-in; }
 .terminal-over { position: absolute; inset: auto 0 0; display: flex; align-items: center; justify-content: center; gap: 12px; padding: 10px; background: var(--surface-2); border-top: 1px solid var(--border); border-radius: 0 0 var(--radius) var(--radius); }
 
 .orchestrator { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); width: min(720px, calc(100% - 420px)); min-width: 420px; display: flex; flex-direction: column; cursor: default; user-select: text; z-index: 5;

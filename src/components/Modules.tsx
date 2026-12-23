@@ -35,8 +35,8 @@ export function moduleLabel(m: CanvasModule, t: (k: Key) => string): string {
 
 export type Info = { title: string; state: string };
 type Props = {
-  m: CanvasModule; project: Project; settings: Settings; agents: Partial<Record<AgentId, AgentInfo>>; zoomed: boolean;
-  go: (p: Page) => void; set: (c: ModuleConfig) => void; onInfo: (id: number, i: Info | null) => void; onFocus: (id: number) => void;
+  m: CanvasModule; project: Project; settings: Settings; agents: Partial<Record<AgentId, AgentInfo>>;
+  go: (p: Page) => void; set: (c: ModuleConfig) => void; onInfo: (id: number, i: Info | null) => void;
 };
 
 export function ModuleBody(p: Props) {
@@ -44,7 +44,7 @@ export function ModuleBody(p: Props) {
   const c = m.config;
   switch (m.kind) {
     case "chat": return <ChatModule {...p} />;
-    case "terminal": return <Suspense fallback={<Spinner />}><TerminalView id={m.id} zoomed={p.zoomed} onFocus={() => p.onFocus(m.id)} /></Suspense>;
+    case "terminal": return <Suspense fallback={<Spinner />}><TerminalView id={m.id} agent={c.program !== "shell"} /></Suspense>;
     case "agents": return <AgentsModule project={project.id} />;
     case "backlog": return <BacklogModule project={project.id} columns={c.columns ?? ["todo", "doing", "review"]} set={set} />;
     case "chart": return <ChartModule project={project.id} c={c} set={set} height={m.h} go={p.go} />;
