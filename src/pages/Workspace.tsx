@@ -174,7 +174,7 @@ export function WorkspacePage({ project, page, go, settings, tabs }: { project: 
             <SceneBar scenes={inOrder(space.modules)} on={on} name={(m) => moduleLabel(m, t)} onGo={focus} onNew={(at) => setMenu({ what: "scene", at })}
               onOrder={(ids) => void Promise.all(ids.map((id, order) => api.updateModule(id, { config: { order } }))).then(reload, fail)} />
           )}>
-          <Orchestrator project={project.id} agents={agents} go={go} />
+          <Orchestrator project={project.id} path={project.path} agents={agents} go={go} />
         </Canvas>
       )}
 

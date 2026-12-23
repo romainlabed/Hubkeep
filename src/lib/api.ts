@@ -333,6 +333,9 @@ export type Target = { side: string; agent: AgentId };
 export type ServerList = { sides: { side: string; agents: AgentId[] }[]; servers: Server[]; errors: string[] };
 export type ProjectServer = { name: string; on: boolean; agents: AgentId[]; active: AgentId[] };
 
+/** Hubkeep's own MCP server, which the orchestrator does without: its tools are part of the workspace ones. */
+export const HUB_SERVER = "hubkeep";
+
 export const api = {
   getSettings: () => invoke<Settings>("get_settings"),
   itemComments: (id: number) => invoke<Comment[]>("item_comments", { id }),
@@ -385,7 +388,7 @@ export const api = {
   defaultTemplate: (id: number | null) => invoke<void>("default_template", { id }),
   deleteTemplate: (id: number) => invoke<void>("delete_template", { id }),
   orchestrator: (project: number) => invoke<{ conversation_id: number | null; working: number; log: { id: number; detail: string; at: string }[] }>("orchestrator", { project }),
-  startOrchestrator: (n: { project: number; agent: AgentId; model: string; effort: string; text: string; files: Upload[] }) => invoke<number>("start_orchestrator", n),
+  startOrchestrator: (n: { project: number; agent: AgentId; model: string; effort: string; mcp: Record<string, boolean>; text: string; files: Upload[] }) => invoke<number>("start_orchestrator", n),
   stopOrchestrator: (project: number) => invoke<void>("stop_orchestrator", { project }),
   openTerminal: (module: number, cols: number, rows: number) => invoke<{ data: string; end: number }>("open_terminal", { module, cols, rows }),
   writeTerminal: (module: number, data: string) => invoke<void>("write_terminal", { module, data }),

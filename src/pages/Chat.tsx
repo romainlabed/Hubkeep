@@ -8,7 +8,7 @@ import type { Page } from "../components/Shell";
 import { McpPicker, type McpChoice } from "../components/Servers";
 import { useSlashTools } from "../components/slashTools";
 import { Empty, ErrorLine, ProjectLogo, Spinner } from "../components/ui";
-import { api, toUploads, type AgentCommand, type AgentId, type AgentInfo, type Ask, type ChatBar, type ChatBarItem, type ChatMode, type Conversation, type ConversationData, type Entry, type Settings, type Upload } from "../lib/api";
+import { api, HUB_SERVER, toUploads, type AgentCommand, type AgentId, type AgentInfo, type Ask, type ChatBar, type ChatBarItem, type ChatMode, type Conversation, type ConversationData, type Entry, type Settings, type Upload } from "../lib/api";
 import { AGENT_IDS, AgentLogo, AgentMark, AGENTS, bubbles, defaultsOf, LimitPill, problemKind, refreshAgents, useAgents, UsePill, useWhole } from "../lib/agents";
 import { compact, precise, usd } from "../lib/format";
 import { useAction, useLive } from "../lib/hooks";
@@ -33,7 +33,7 @@ window.addEventListener("focus", tellOnScreen); // what ended while the user was
 /** Counts as read, and sends no notification, while `root` is really visible. */
 function useOnScreen(id: number, root: React.RefObject<HTMLElement | null>, ready: boolean) {
   useEffect(() => {
-    if (!root.current) return;
+    if (!root.current || !ready) return;
     const me = Symbol();
     const o = new IntersectionObserver(([e]) => {
       if (e.isIntersecting) onScreen.set(me, id);
@@ -93,15 +93,16 @@ function useConversation(id: number) {
 const PAGE = 200; // entries drawn at first: a resumed session may hold thousands
 
 /** `embedded`: one of several on a canvas, it does not take the keyboard by itself. */
-export function ConversationView({ id, agents, go, embedded, onInfo, onReset }: {
+export function ConversationView({ id, agents, go, embedded, folded, onInfo, onReset, onSent }: {
   id: number; agents: Partial<Record<AgentId, AgentInfo>>; go: (p: Page) => void;
   embedded?: boolean; onInfo?: (i: { title: string; state: string }) => void; onReset?: () => void;
+  folded?: boolean; onSent?: () => void; // the orchestrator folded: nothing but the input
 }) {
   const t = useT();
   const bar = useContext(ChatBarContext);
   const { data, error } = useConversation(id);
   const root = useRef<HTMLDivElement>(null);
-  useOnScreen(id, root, !!data);
+  useOnScreen(id, root, !!data && !folded);
   const { title, state } = data?.conversation ?? {};
   useEffect(() => { if (title && state) onInfo?.({ title, state }); }, [title, state, onInfo]);
   const [shown, setShown] = useState(PAGE);
@@ -112,15 +113,17 @@ export function ConversationView({ id, agents, go, embedded, onInfo, onReset }: 
   const commands = useCommands(data?.conversation.agent, data?.conversation.cwd, agents);
   busyRef.current = busy;
   const patch = (p: Parameters<typeof api.updateConversation>[1]) => api.updateConversation(id, p).catch((e) => toast(String(e), true));
+  const hide = data?.conversation.role === "orchestrator" ? HUB_SERVER : undefined;
   const { tools, modal } = useSlashTools({
-    agent: data?.conversation.agent ?? "claude", project: data?.conversation.project_id ?? null, convo: id,
+    agent: data?.conversation.agent ?? "claude", project: data?.conversation.project_id ?? null, convo: id, hide,
     mcp: JSON.parse(data?.conversation.mcp ?? "{}"), onMcp: (mcp) => patch({ mcp }),
     onSkill: () => data?.conversation.agent === "antigravity" && patch({ restart: true }), // it reads its skills when it starts
   });
 
   useLayoutEffect(() => {
+    if (folded) stick.current = true; // the log is gone: it comes back on the last message
     if (stick.current && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight;
-  }, [data]);
+  }, [data, folded]);
   useEffect(() => {
     // before the others: a menu or a window that is open takes Escape for itself
     const k = (e: KeyboardEvent) => {
@@ -140,26 +143,28 @@ export function ConversationView({ id, agents, go, embedded, onInfo, onReset }: 
   const clear = onReset ?? (() => go({ name: "chat", projectId: c.project_id ?? undefined, tab: c.project_id ? undefined : "none", agent: c.agent }));
   return (
     <div className={`convo ai-${c.agent}`} ref={root}>
-      <header className="convo-head">
+      {!folded && <header className="convo-head">
         <AgentMark agent={c.agent} size={24} />
         <h1 title={c.title}>{c.title}</h1>
         {c.project_id && <button className="link small row gap" onClick={() => go({ name: "project", projectId: c.project_id! })}><ProjectLogo name={c.project_name ?? "?"} size={18} project={{ id: c.project_id, color: c.project_color, logo_path: c.project_logo }} /> {c.project_name}</button>}
-      </header>
-      <div className="convo-scroll" ref={scroll} onScroll={(e) => { const s = e.currentTarget; stick.current = s.scrollHeight - s.scrollTop - s.clientHeight < 60; }}>
+      </header>}
+      {!folded && <div className="convo-scroll" ref={scroll} onScroll={(e) => { const s = e.currentTarget; stick.current = s.scrollHeight - s.scrollTop - s.clientHeight < 60; }}>
         <div className="convo-log">
           {hidden > 0 && <button className="btn small ghost" onClick={() => { stick.current = false; setShown(shown + PAGE); }}>{t("cEarlier", { n: hidden })}</button>}
           {entries.slice(hidden).map((e) => <EntryView key={e.key} e={e} agent={c.agent} cwd={c.cwd} projectId={c.project_id ?? undefined} />)}
           {asks.map((a) => <AskCard key={a.id} ask={a} c={c} />)}
           {c.state === "working" && <p className="convo-busy" role="status"><span className={`glyph ai-${c.agent}`}><AgentLogo agent={c.agent} /></span> {t("cBusy", { a: name })} <Elapsed start={data.start} /></p>}
         </div>
-      </div>
-      <Composer draftKey={String(id)} slash={slashOf(t, c.agent, agents[c.agent], c.role === "orchestrator" ? [] : commands, c.role === "orchestrator" ? [] : tools, choice, patch, clear)} quiet={embedded} agent={c.agent} busy={busy} onStop={() => api.interruptConversation(id)}
-        onSend={async (text, files) => { stick.current = true; await api.sendMessage(id, text, files); }}
-        placeholder={busy ? t("cQueue", { a: name }) : t("cPlaceholder", { a: name })}>
-        <Choices agent={c.agent} info={agents[c.agent]} value={choice} onChange={patch} />
-        {c.role !== "orchestrator" && <McpPicker agent={c.agent} project={c.project_id} value={JSON.parse(c.mcp)} onChange={(mcp) => patch({ mcp })} />}
+      </div>}
+      <Composer draftKey={String(id)} slash={slashOf(t, c.agent, agents[c.agent], commands, tools, choice, patch, clear)} quiet={embedded} agent={c.agent} busy={busy} onStop={() => api.interruptConversation(id)}
+        onSend={async (text, files) => { stick.current = true; await api.sendMessage(id, text, files); onSent?.(); }}
+        placeholder={folded ? t("oPlaceholder") : busy ? t("cQueue", { a: name }) : t("cPlaceholder", { a: name })}>
+        {!folded && <>
+          <Choices agent={c.agent} info={agents[c.agent]} value={choice} onChange={patch} />
+          <McpPicker agent={c.agent} project={c.project_id} hide={hide} value={JSON.parse(c.mcp)} onChange={(mcp) => patch({ mcp })} />
+        </>}
       </Composer>
-      <InfoBar c={c} info={agents[c.agent]} total={totalOf(entries)} bar={bar} />
+      {!folded && <InfoBar c={c} info={agents[c.agent]} total={totalOf(entries)} bar={bar} />}
       {modal}
     </div>
   );
@@ -348,7 +353,7 @@ export type SlashOption = { name: string; description: string; on: boolean; run?
 // done by Hubkeep, or only of use in a terminal
 const NOT_HERE = new Set(["model", "effort", "clear", "mcp", "skills", "rename", "color", "focus", "agents", "heapdump", "workflow-launch-exec", "extra-usage"]);
 
-function slashOf(t: ReturnType<typeof useT>, agent: AgentId, info: AgentInfo | undefined, commands: AgentCommand[], tools: Slash[], value: Choice, onChange: (p: Partial<Choice>) => void, onClear?: () => void): Slash[] {
+export function slashOf(t: ReturnType<typeof useT>, agent: AgentId, info: AgentInfo | undefined, commands: AgentCommand[], tools: Slash[], value: Choice, onChange: (p: Partial<Choice>) => void, onClear?: () => void): Slash[] {
   const d = defaultsOf(info, value.model);
   const pick = <K extends keyof Choice>(k: K, v: Choice[K], name: string, description = "") => ({ name, description, on: value[k] === v, run: () => onChange(k === "model" ? withModel(info, value, v as string) : { [k]: v }) });
   return [
@@ -363,7 +368,7 @@ function slashOf(t: ReturnType<typeof useT>, agent: AgentId, info: AgentInfo | u
 }
 
 /** Claude's commands in a folder ("" = no project). The other agents do not tell theirs. */
-function useCommands(agent: AgentId | undefined, cwd: string | undefined, agents: Partial<Record<AgentId, AgentInfo>>) {
+export function useCommands(agent: AgentId | undefined, cwd: string | undefined, agents: Partial<Record<AgentId, AgentInfo>>) {
   const [list, setList] = useState<AgentCommand[]>([]);
   useEffect(() => {
     let live = true;

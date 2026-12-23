@@ -688,10 +688,10 @@ pub fn orchestrator(state: State<Shared>, project: i64) -> R<Value> {
 
 /// A new conversation with the orchestrator, which replaces the one before.
 #[tauri::command]
-pub async fn start_orchestrator(state: State<'_, Shared>, project: i64, agent: String, model: String, effort: String, text: String, files: Vec<Upload>) -> R<i64> {
+pub async fn start_orchestrator(state: State<'_, Shared>, project: i64, agent: String, model: String, effort: String, mcp: Value, text: String, files: Vec<Upload>) -> R<i64> {
     let s = state.inner().clone();
     tokio::task::spawn_blocking(move || {
-        let id = convo::create(&s, convo::New { project: Some(project), agent, model, effort, mode: "ask".into(), branch: None, mcp: Value::Null, role: "orchestrator", parent: None })?;
+        let id = convo::create(&s, convo::New { project: Some(project), agent, model, effort, mode: "ask".into(), branch: None, mcp, role: "orchestrator", parent: None })?;
         if let Err(err) = convo::send(&s, id, text, uploads(files)) {
             let _ = convo::delete(&s, id);
             return Err(err);

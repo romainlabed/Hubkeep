@@ -434,6 +434,8 @@ const D = {
   oNoJournal: ["Nothing yet.", "Rien pour l'instant."],
   oFold: ["Fold", "Replier"],
   oUnfold: ["Unfold", "Déplier"],
+  oWidth: ["Width of the orchestrator (left and right arrows)", "Largeur de l'orchestrateur (flèches gauche et droite)"],
+  oHeight: ["Height of the orchestrator (up and down arrows)", "Hauteur de l'orchestrateur (flèches haut et bas)"],
   w_chat: ["Chat with an agent", "Chat avec un agent"],
   w_terminal: ["Terminal", "Terminal"],
   w_agents: ["Agents", "Suivi des agents"],

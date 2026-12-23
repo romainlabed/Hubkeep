@@ -11,9 +11,9 @@ import { NewSkill } from "./Skills";
 const GLOBAL = ["wsl", "windows"];
 
 /** /mcp and /skills: what the agent has first, then everything else, added on the spot.
- *  `later`: the copy of the project this conversation will work in does not exist yet. */
-export function useSlashTools({ agent, project, convo, later, mcp, onMcp, onSkill }: {
-  agent: AgentId; project: number | null; convo?: number; later?: boolean; mcp: McpChoice; onMcp: (v: McpChoice) => unknown; onSkill?: () => unknown;
+ *  `later`: the copy of the project this conversation will work in does not exist yet. `hide`: a server it never has. */
+export function useSlashTools({ agent, project, convo, later, hide, mcp, onMcp, onSkill }: {
+  agent: AgentId; project: number | null; convo?: number; later?: boolean; hide?: string; mcp: McpChoice; onMcp: (v: McpChoice) => unknown; onSkill?: () => unknown;
 }): { tools: Slash[]; modal: React.ReactNode } {
   const t = useT();
   const [servers, setServers] = useState<{ all: ServerList; mine: ProjectServer[]; project: number | null } | null>(null);
@@ -46,7 +46,7 @@ export function useSlashTools({ agent, project, convo, later, mcp, onMcp, onSkil
     const { all, mine } = servers;
     const a = AGENTS[agent].name;
     const fixed = agent === "antigravity"; // no way to choose per conversation
-    const usable = mine.filter((s) => s.active.includes(agent));
+    const usable = mine.filter((s) => s.name !== hide && s.active.includes(agent));
     const isOn = (s: ProjectServer) => fixed || (mcp[s.name] ?? s.on);
     const own = (s: ProjectServer): SlashOption => ({
       key: `own|${s.name}`, name: s.name, on: isOn(s), stay: true, group: t(isOn(s) ? "sMcpOn" : "sMcpOff"),
@@ -58,7 +58,7 @@ export function useSlashTools({ agent, project, convo, later, mcp, onMcp, onSkil
       },
     });
     const target = { side: "wsl", agent }; // where the agents Hubkeep starts run
-    const others = all.servers.filter((s) => !usable.some((u) => u.name === s.name)).map((s): SlashOption => ({
+    const others = all.servers.filter((s) => s.name !== hide && !usable.some((u) => u.name === s.name)).map((s): SlashOption => ({
       key: s.id, name: s.name, on: false, stay: true, group: t("sMcpOff"), description: `${s.target} · ${t("sForAll", { a })}`,
       run: () => act(async () => {
         const [failed] = await api.switchServer(s.id, [target], true);

@@ -244,6 +244,13 @@ fn own_tool(ask: &Ask) -> bool {
     ask.kind == "permission" && ask.act == "other" && (ask.tool == agents::CANVAS || ask.tool.starts_with(&format!("mcp__{}__", agents::CANVAS)))
 }
 
+/// A conversation's choice of MCP servers, with Hubkeep's own turned off.
+fn without_hub(chosen: &str) -> String {
+    let mut v: Value = serde_json::from_str(chosen).unwrap_or_else(|_| json!({}));
+    v[agents::HUB] = json!(false);
+    v.to_string()
+}
+
 /// May the agent go on without asking the user?
 fn granted(ask: &Ask, mode: &str, cwd: &str, allowed: &HashSet<String>) -> bool {
     if ask.kind != "permission" {
@@ -783,7 +790,10 @@ async fn session(state: &Shared, id: i64, rx: &mut UnboundedReceiver<Cmd>, queue
     }
     let st = state.clone();
     let (branch, sid) = (c["branch"].as_str().map(String::from), start.session.clone());
-    let (project, mcp, ai) = (c["project_id"].as_i64(), s("mcp"), agent.clone());
+    let (project, mut mcp, ai) = (c["project_id"].as_i64(), s("mcp"), agent.clone());
+    if orchestrator {
+        mcp = without_hub(&mcp); // the workspace server has the same tools, and runs them without asking
+    }
     let (path, mcp_off) = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
         launcher::ensure_cwd(&st, &cwd, branch)?;
         // two processes on the same conversation would mix it up
@@ -907,10 +917,10 @@ async fn session(state: &Shared, id: i64, rx: &mut UnboundedReceiver<Cmd>, queue
                         }
                         Out::Models(m) => save_info(&state.db.lock().unwrap(), &agent, "models", &m)?,
                         Out::Defaults(_) => {} // only asked without a conversation
-                        Out::Commands(l) => if !orchestrator {
+                        Out::Commands(l) => {
                             save_commands(&state.db.lock().unwrap(), &cwd, &l)?;
                             let _ = state.app.emit("hub://agents", ());
-                        },
+                        }
                         Out::Used(u) => used = u,
                         Out::Limits(l) => {
                             save_info(&state.db.lock().unwrap(), &agent, "limits", &l)?;
@@ -1140,6 +1150,12 @@ mod tests {
 
     fn ask(act: &'static str, detail: &str, paths: &[&str]) -> Ask {
         Ask { kind: "permission", act, tool: "T".into(), detail: detail.into(), paths: paths.iter().map(|p| p.to_string()).collect(), ..Default::default() }
+    }
+
+    #[test]
+    fn turns_hubkeeps_server_off_for_the_orchestrator() {
+        assert_eq!(serde_json::from_str::<Value>(&without_hub(r#"{"a":true,"hubkeep":true}"#)).unwrap(), json!({"a": true, "hubkeep": false}));
+        assert_eq!(without_hub(""), r#"{"hubkeep":false}"#);
     }
 
     #[test]
