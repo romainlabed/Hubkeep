@@ -50,7 +50,6 @@ export function ChatList({ convos, dash, current, go }: { convos: Conversation[]
 
   return (
     <div className="chat-list">
-      <button className={`nav new-chat ${current === null ? "active" : ""}`} onClick={() => go({ name: "chat" })}><Plus size={18} /> <span>{t("cNew")}</span></button>
       <label className="chat-search"><Search size={14} /><input value={search} placeholder={t("cSearch")} aria-label={t("cSearch")} onChange={(e) => setSearch(e.target.value)} /></label>
       <div className="chat-groups">
         {convos && !list.length && <p className="muted small chat-none">{q || archived ? t("cNoMatch") : t("cNone")}</p>}

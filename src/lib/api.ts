@@ -48,6 +48,8 @@ export type Settings = {
   capture_shortcut: string;
   capture_screenshot_shortcut: string;
   capture_keys: string[];
+  capture_floating: boolean;
+  capture_in_bar: boolean;
   auto_triage: boolean;
   triage_interval_min: number;
   port: number;

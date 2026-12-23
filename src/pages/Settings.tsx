@@ -187,6 +187,8 @@ export function SettingsPage({ settings, onChange, tab }: { settings: Settings; 
         {section === "capture" && (
           <>
             <h2>{tr(L("Quick capture", "Capture rapide"))}</h2>
+            {toggle("capture_floating", L("Floating button at the bottom right", "Bouton flottant en bas à droite"))}
+            {toggle("capture_in_bar", L("Button in the top bar", "Bouton dans la barre du haut"), L("The global shortcuts work even with both off.", "Les raccourcis globaux marchent même si les deux sont coupés."))}
             {shortcut("capture_shortcut", L("Shortcut without a screenshot", "Raccourci sans capture d'écran"), L("Works everywhere in Windows. Click the button, then press the keys.", "Fonctionne partout dans Windows. Clique sur le bouton, puis appuie sur les touches."))}
             {shortcut("capture_screenshot_shortcut", L("Shortcut with a screenshot", "Raccourci avec capture d'écran"), L("Opens the Windows snipping tool first; the shot is attached. Escape cancels everything.", "Ouvre d'abord l'outil Capture d'écran de Windows ; l'image est jointe. Échap annule tout."))}
             {s.capture_shortcut && s.capture_shortcut === s.capture_screenshot_shortcut && <p className="notice danger">{tr(L("Both shortcuts are the same: only the one without a screenshot works.", "Les deux raccourcis sont identiques : seul celui sans capture d'écran fonctionne."))}</p>}

@@ -1,6 +1,6 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getVersion } from "@tauri-apps/api/app";
-import { BarChart3, Bell, BellOff, Bot, Hourglass, FolderKanban, Inbox, LayoutDashboard, LayoutGrid, MessagesSquare, Minus, Moon, NotebookText, Plug, Plus, Settings, Sparkles, Square, Sun, X } from "lucide-react";
+import { BarChart3, Bell, BellOff, Bot, Hourglass, FolderKanban, Inbox, LayoutDashboard, LayoutGrid, MessageSquarePlus, MessagesSquare, Minus, Moon, NotebookText, Plug, Settings, Sparkles, Square, Sun, X, Zap } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, type AgentId, type Dashboard, type TopBar } from "../lib/api";
 import { eventMeta } from "../lib/events";
@@ -16,7 +16,7 @@ import { useLang, useT } from "../lib/i18n";
 
 export type Page = { name: "dashboard" | "stats" | "projects" | "project" | "inbox" | "assistant" | "tools" | "recaps" | "settings" | "chat"; projectId?: number; tab?: string; chatId?: number; workspaceId?: number; moduleId?: number; agent?: AgentId; draft?: string }; // chat without an id: a new conversation, with `agent`
 
-export function TitleBar({ dash, bar, theme, onTheme, go }: { dash: Dashboard | null; bar: TopBar; theme: "light" | "dark"; onTheme: () => void; go: (p: Page) => void }) {
+export function TitleBar({ dash, bar, theme, onTheme, go, onCapture }: { dash: Dashboard | null; bar: TopBar; theme: "light" | "dark"; onTheme: () => void; go: (p: Page) => void; onCapture?: () => void }) {
   const t = useT();
   const w = getCurrentWindow();
   const waiting = dash?.sessions.filter((s) => s.state === "waiting").length ?? 0;
@@ -38,6 +38,7 @@ export function TitleBar({ dash, bar, theme, onTheme, go }: { dash: Dashboard | 
         <button className={`tb-text tb-live ${serverOk ? "" : "bad"}`} onClick={() => go({ name: "settings", tab: "integration" })} title={dash?.server_error ?? t("tbServerOk")}>
           <span className="tb-dot" /> {serverOk ? t("tbOnline") : t("tbOffline")}
         </button>
+        {onCapture && <button className="tb-icon" onClick={onCapture} title={t("capture")} aria-label={t("capture")}><Zap size={16} /></button>}
         <button ref={box} className={`tb-icon ${inboxOpen ? "on" : ""}`} onClick={() => setInboxOpen(!inboxOpen)} title={t("inbox")} aria-label={t("inbox")} aria-expanded={inboxOpen}>
           <Inbox size={16} />
           {inbox > 0 && <span className="tb-badge">{inbox}</span>}
@@ -63,7 +64,7 @@ export function TitleBar({ dash, bar, theme, onTheme, go }: { dash: Dashboard | 
 }
 
 /** Two modes: the hub (projects, stats, tickets) and the conversations with the agents. */
-export function Sidebar({ page, mini, go, onMode, dash, onCapture }: { page: Page; mini?: boolean; go: (p: Page) => void; onMode: (chat: boolean) => void; dash: Dashboard | null; onCapture: () => void }) {
+export function Sidebar({ page, mini, go, onMode, dash, onNewChat }: { page: Page; mini?: boolean; go: (p: Page) => void; onMode: (chat: boolean) => void; dash: Dashboard | null; onNewChat: () => void }) {
   const t = useT();
   const [version, setVersion] = useState("");
   useEffect(() => {
@@ -97,9 +98,9 @@ export function Sidebar({ page, mini, go, onMode, dash, onCapture }: { page: Pag
         </button>
       ))}
       {!chat && <div className="grow" />}
-      <button className="capture-btn" onClick={onCapture} title={mini ? t("capture") : undefined}>
-        <Plus size={18} />
-        <span>{t("capture")}</span>
+      <button className="new-chat-btn" onClick={onNewChat} title={mini ? t("newChat") : undefined}>
+        <MessageSquarePlus size={18} />
+        <span>{t("newChat")}</span>
       </button>
       {version && <span className="sidebar-version">Hubkeep v{version}</span>}
     </nav>

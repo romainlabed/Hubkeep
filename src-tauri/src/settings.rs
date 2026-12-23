@@ -30,6 +30,8 @@ pub struct Settings {
     pub capture_shortcut: String,
     pub capture_screenshot_shortcut: String, // opens the Windows snipping tool first, the shot is attached
     pub capture_keys: Vec<String>, // key combos sent once the capture window is open (e.g. start a dictation tool)
+    pub capture_floating: bool,    // quick capture as a square button at the bottom right
+    pub capture_in_bar: bool,      // quick capture as an icon in the title bar
     pub auto_triage: bool,         // the assistant turns each inbox note into a clean ticket as soon as it arrives
     pub triage_interval_min: u32,  // it also checks the inbox this often; 0 = never
     // Server / integration
@@ -91,6 +93,8 @@ impl Default for Settings {
             capture_shortcut: CAPTURE_SHORTCUT.into(),
             capture_screenshot_shortcut: SCREENSHOT_SHORTCUT.into(),
             capture_keys: vec![],
+            capture_floating: true,
+            capture_in_bar: false,
             auto_triage: true,
             triage_interval_min: 15,
             port: 47821,
@@ -269,6 +273,7 @@ mod tests {
         assert!(s.resume_command.contains("--suppressApplicationTitle"));
         assert_eq!(s.launch_command, "custom");
         assert!(s.auto_triage && s.assistant_agent == "claude");
+        assert!(s.capture_floating && !s.capture_in_bar);
         // a file from before the title bar settings, or with only some of them
         assert!(s.top_bar.agents && s.top_bar.states.len() == 4);
         assert!(!s.dashboard_linked && s.dashboard_bar.quota_style == "fill" && s.dashboard_bar.quota_agents.len() == 3);
