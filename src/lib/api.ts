@@ -423,6 +423,7 @@ export const api = {
   quitApp: () => invoke<void>("quit_app"),
   widgetFit: (width: number, height: number) => invoke<void>("widget_fit", { width, height }),
   widgetOpen: (page: Page) => invoke<void>("widget_open", { page }),
+  widgetAgents: () => invoke<void>("widget_agents"),
   taskbarLight: () => invoke<boolean>("taskbar_light"),
   sessionUsage: (id: string) => invoke<SessionUsage | null>("session_usage", { id }),
   deleteSession: (id: string) => invoke<void>("delete_session", { id }),

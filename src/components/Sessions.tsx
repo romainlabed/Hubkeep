@@ -10,17 +10,19 @@ import { ask, toast } from "./controls";
 import { SessionDetails } from "./SessionDetails";
 import { ErrorLine, Markdown, Spinner, StateBadge } from "./ui";
 
-/** Show the agent where it runs: its conversation in the app, or its terminal. A closed session is resumed. */
-export async function openTerminal(s: Session, t: (k: Key) => string) {
-  if (s.conversation_id) return nav.chat({ name: "chat", chatId: s.conversation_id });
+/** Show the agent where it runs: its conversation in the app, or its terminal. A closed session is resumed. False: a message said why not. */
+export async function openTerminal(s: Session, t: (k: Key) => string): Promise<boolean> {
+  const chat = (chatId: number) => { nav.chat({ name: "chat", chatId }); return true; };
+  if (s.conversation_id) return chat(s.conversation_id);
   if (s.state === "ended" && nav.inApp) {
     const id = await api.adoptSession(s.id).catch((e) => (String(e) === "session_live" ? null : void toast(String(e), true)));
-    if (id) return nav.chat({ name: "chat", chatId: id });
-    if (id === undefined) return;
+    if (id) return chat(id);
+    if (id === undefined) return false;
   }
   const r = await api.resumeSession(s.id).catch((e) => void toast(String(e), true));
   if (r === "not_found") toast(t("tabNotFound"), true);
   if (r === "opened" && s.state !== "ended") toast(t("newTabOpened"));
+  return !!r && r !== "not_found";
 }
 
 /** Time worked on the task against the range the agent announced. */

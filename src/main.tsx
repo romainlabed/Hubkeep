@@ -1,7 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
-import { Widget } from "./components/Widget";
+import { Widget, WidgetAgents } from "./components/Widget";
 import "./styles.css";
 
 // a file or a link dropped outside a drop zone would open in place of the app
@@ -18,6 +18,6 @@ for (const type of ["dragover", "drop"] as const) {
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    {location.hash === "#widget" ? <Widget /> : <App />}
+    {location.hash === "#widget" ? <Widget /> : location.hash.startsWith("#widget-agents") ? <WidgetAgents above={location.hash.endsWith("-above")} /> : <App />}
   </StrictMode>,
 );

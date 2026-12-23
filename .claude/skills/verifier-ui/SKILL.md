@@ -56,11 +56,12 @@ Intégration : hooks installés automatiquement avec un interrupteur pour les co
 
 ## Widget de la barre des tâches (`src-tauri/src/widget.rs`, `components/Widget.tsx`, ticket #30)
 
-- Désactivé par défaut, lié à la barre du haut par défaut ; un clic sur les agents ouvre le tableau de bord, sans panneau flottant (choix de l'utilisateur). Position dans `widget.json` du dossier de données.
+- Désactivé par défaut, lié à la barre du haut par défaut ; un clic sur les agents ouvre un petit panneau flottant, le même que dans la barre du haut (`AgentsList`), et un clic sur un agent y mène (demandé le 2026-12-23, remplace l'ouverture du tableau de bord). Position dans `widget.json` du dossier de données.
 - **Fenêtre à part posée par-dessus**, jamais dans l'Explorateur ni avec `Shell_TrayWnd` comme propriétaire : les files d'entrée seraient liées et un blocage de Hubkeep figerait la barre. `tick` (250 ms, seulement tant que la fenêtre existe) la remet devant quand la barre passe dessus.
+- Panneau des agents : fenêtre `widget-agents`, créée au clic et détruite à la fermeture (`widget::agents`). `WindowEvent::Focused(false)` arrive aussi quand le focus passe de la fenêtre à sa page : comparer à `GetForegroundWindow`. Appuyer sur le widget prend le focus au panneau, d'où le délai qui empêche ce même clic de le rouvrir. Ne pas appeler `show()` de Tauri sur ces fenêtres : il remet leur bouton dans la barre des tâches.
 - Plein écran : Windows retire `WS_EX_TOPMOST` à la barre de l'écran concerné, même si le focus est ailleurs. Comparer la fenêtre active à l'écran ne suffit pas (vidéo sur un écran, travail sur l'autre).
 - Tester : `invoke('save_settings', {settings: {...s, widget: true}})`, puis en CDP la cible dont l'URL finit par `#widget`. Elle peut être **la première** de `/json` : les scripts la filtrent. Page seule = fond transparent ; pour le vrai rendu, `CopyFromScreen` de la zone de la barre après `SetProcessDpiAwarenessContext(-4)`.
-- Simuler la barre qui passe devant sans gêner l'utilisateur : `SetWindowPos(Shell_TrayWnd, HWND_TOPMOST, …, NOMOVE|NOSIZE|NOACTIVATE)`. Souris réelle et fausse fenêtre plein écran : attendre qu'il soit inactif (`GetLastInputInfo`).
+- Simuler la barre qui passe devant sans gêner l'utilisateur : `SetWindowPos(Shell_TrayWnd, HWND_TOPMOST, …, NOMOVE|NOSIZE|NOACTIVATE)`. Souris réelle et fausse fenêtre plein écran : attendre qu'il soit inactif (`GetLastInputInfo`), et avant **chaque** clic vérifier par `WindowFromPoint` que la fenêtre visée est la nôtre : une vidéo en plein écran ou le widget d'une autre instance, posé au même endroit, prendrait le clic. Écarter le widget de test avec `widget.json`.
 - Vérifier aussi « Quitter » (`close_to_tray` à false, clic sur la croix) : le processus doit finir en moins d'une seconde, avec et sans widget.
 - `workspace-smoke.mjs` attend qu'aucun agent ne soit actif (bouton « Agents ») : terminer d'abord les fausses sessions (`SessionEnd`).
 
