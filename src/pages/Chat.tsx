@@ -621,7 +621,7 @@ export function NewConversation({ page, go, agents, settings, embedded, draftKey
     const id = await api.createConversation({ project_id: p, agent, ...choice, branch: copy && p !== null ? branch.trim() : null, mcp, text, files });
     localStorage.setItem(LAST_KEY, JSON.stringify({ agent, project: p, models } satisfies Last));
     drafts.delete(draftKey);
-    go({ name: "chat", chatId: id });
+    go({ name: "chat", chatId: id, projectId: p ?? undefined });
   };
   return (
     <div className={`convo new ai-${agent}`}>
