@@ -50,6 +50,9 @@ pub fn ensure_cwd(state: &AppState, cwd: &str, branch: Option<String>) -> anyhow
 /// same conversation would mix them up.
 pub fn resume(state: &AppState, sid: &str) -> anyhow::Result<&'static str> {
     anyhow::ensure!(paths::safe_session_id(sid), "invalid session id");
+    if crate::pty::show(state, sid) {
+        return Ok("focused");
+    }
     let (cwd, branch, project_name, live) = {
         let conn = state.db.lock().unwrap();
         conn.query_row(

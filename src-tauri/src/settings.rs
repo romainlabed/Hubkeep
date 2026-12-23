@@ -48,6 +48,7 @@ pub struct Settings {
     pub stale_minutes: u32,
     pub chat_mode: String, // what an agent may do in a new conversation: ask | edits | auto
     pub chat_in_app: bool, // tickets and ended sessions open in the app rather than in Windows Terminal
+    pub orchestrator_max_agents: u32, // at work at once for the orchestrator of a workspace
     // Assistant
     pub assistant_agent: String, // claude | codex | antigravity, through the user's own plan
     pub assistant_model: String, // empty = the agent's default
@@ -106,6 +107,7 @@ impl Default for Settings {
             stale_minutes: 30,
             chat_mode: "edits".into(),
             chat_in_app: true,
+            orchestrator_max_agents: 3,
             assistant_agent: "claude".into(),
             assistant_model: String::new(),
             assistant_effort: String::new(),

@@ -1,5 +1,5 @@
 //! Minimal MCP server over streamable HTTP (JSON responses, no SSE): initialize, ping, tools/list, tools/call.
-use crate::{runs, tools, Shared};
+use crate::{runs, tools, workspace, Shared};
 use base64::Engine;
 use serde_json::{json, Value};
 
@@ -25,7 +25,8 @@ fn to_mcp_content(blocks: Vec<tools::Block>) -> Vec<Value> {
 }
 
 /// Handle one JSON-RPC message. `None` means it was a notification (no response body).
-pub fn handle(state: &Shared, msg: &Value) -> Option<Value> {
+/// `orchestrator`: the conversation that has the workspace tools as well.
+pub fn handle(state: &Shared, msg: &Value, orchestrator: Option<i64>) -> Option<Value> {
     let id = msg.get("id")?.clone();
     let method = msg["method"].as_str().unwrap_or("");
     let params = &msg["params"];
@@ -35,18 +36,19 @@ pub fn handle(state: &Shared, msg: &Value) -> Option<Value> {
             "protocolVersion": params["protocolVersion"].as_str().unwrap_or("2025-06-18"),
             "capabilities": {"tools": {"listChanged": false}},
             "serverInfo": {"name": "hubkeep", "version": env!("CARGO_PKG_VERSION")},
-            "instructions": INSTRUCTIONS,
+            "instructions": if orchestrator.is_some() { workspace::INSTRUCTIONS } else { INSTRUCTIONS },
         })),
         "ping" => Ok(json!({})),
         "tools/list" => Ok(json!({
-            "tools": tools::definitions().into_iter().filter(|d| !disabled.iter().any(|x| x == d.0)).map(|(name, description, schema)| json!({
+            "tools": orchestrator.map(|_| workspace::definitions()).unwrap_or_default().into_iter().chain(tools::definitions()).filter(|d| !disabled.iter().any(|x| x == d.0)).map(|(name, description, schema)| json!({
                 "name": name, "description": description, "inputSchema": schema
             })).collect::<Vec<_>>()
         })),
         "tools/call" => {
             let name = params["name"].as_str().unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or(json!({}));
-            Ok(match if disabled.iter().any(|x| x == name) { Err(anyhow::anyhow!("tool {name} is disabled in Hubkeep settings")) } else { tools::call(state, name, &args) } {
+            let own = orchestrator.and_then(|me| workspace::call(state, me, name, &args));
+            Ok(match if let Some(done) = own { done } else if disabled.iter().any(|x| x == name) { Err(anyhow::anyhow!("tool {name} is disabled in Hubkeep settings")) } else { tools::call(state, name, &args) } {
                 Ok(blocks) => {
                     runs::after_tool(state, name, &args, &blocks);
                     json!({"content": to_mcp_content(blocks), "isError": false})

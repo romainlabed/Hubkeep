@@ -367,7 +367,7 @@ pub fn refresh(state: &AppState) -> anyhow::Result<()> {
 }
 
 /// Everything counted, as rows of alias `u` with day, hour, model, project; a session counts in the hour it started.
-const ROWS: &str = "(SELECT s.project_id AS project, h.*, 0 AS sessions FROM session_hours h JOIN sessions s ON s.id = h.session_id
+pub const ROWS: &str = "(SELECT s.project_id AS project, h.*, 0 AS sessions FROM session_hours h JOIN sessions s ON s.id = h.session_id
     UNION ALL SELECT project_id, id, date(started_at,'localtime'), CAST(strftime('%H',started_at,'localtime') AS INTEGER), '', 0,0,0,0,0,0,0,0,0,0,0,0, 1
       FROM sessions WHERE id IN (SELECT session_id FROM session_hours)) u";
 const SUMS: &str = "sum(u.cost) AS cost, sum(u.sub_cost) AS sub_cost, sum(u.saved) AS saved, sum(u.unpriced) AS unpriced, sum(u.calls) AS calls,

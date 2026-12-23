@@ -1,8 +1,8 @@
 //! Local HTTP server: Claude Code hooks (`/hooks`), notification clicks (`/open`) and MCP (`/mcp`), bound to 127.0.0.1 only.
-use crate::{hooks, mcp, terminal, Shared};
+use crate::{convo, hooks, mcp, terminal, Shared};
 use axum::{
     body::Bytes,
-    extract::State,
+    extract::{Path, State},
     http::{header, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -56,6 +56,21 @@ async fn mcp_route(State(state): State<Shared>, headers: HeaderMap, body: Bytes)
     if !state.settings().mcp_enabled {
         return StatusCode::NOT_FOUND.into_response();
     }
+    answer(state, body, None).await
+}
+
+/// The orchestrator's own server: only it knows the key.
+async fn canvas_route(State(state): State<Shared>, Path(key): Path<String>, headers: HeaderMap, body: Bytes) -> Response {
+    if let Err(r) = guard(&headers) {
+        return r;
+    }
+    match convo::of_key(&state, &key) {
+        Some(id) => answer(state, body, Some(id)).await,
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+async fn answer(state: Shared, body: Bytes, orchestrator: Option<i64>) -> Response {
     let Ok(msg) = serde_json::from_slice::<Value>(&body) else {
         return (StatusCode::BAD_REQUEST, Json(serde_json::json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": "parse error"}}))).into_response();
     };
@@ -63,10 +78,10 @@ async fn mcp_route(State(state): State<Shared>, headers: HeaderMap, body: Bytes)
     // tools read files and lock the db: keep that off the async workers
     let reply = tokio::task::spawn_blocking(move || match &msg {
         Value::Array(batch) => {
-            let out: Vec<Value> = batch.iter().filter_map(|m| mcp::handle(&st, m)).collect();
+            let out: Vec<Value> = batch.iter().filter_map(|m| mcp::handle(&st, m, orchestrator)).collect();
             if out.is_empty() { None } else { Some(Value::Array(out)) }
         }
-        m => mcp::handle(&st, m),
+        m => mcp::handle(&st, m, orchestrator),
     })
     .await
     .unwrap_or(None);
@@ -82,6 +97,7 @@ pub async fn serve(state: Shared) {
         .route("/hooks", post(hooks_route))
         .route("/open", post(open_route))
         .route("/mcp", post(mcp_route).get(|| async { StatusCode::METHOD_NOT_ALLOWED }).delete(|| async { StatusCode::METHOD_NOT_ALLOWED }))
+        .route("/canvas/{key}", post(canvas_route).get(|| async { StatusCode::METHOD_NOT_ALLOWED }).delete(|| async { StatusCode::METHOD_NOT_ALLOWED }))
         .route("/health", get(|| async { "hubkeep" }))
         .with_state(state.clone());
     match tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
