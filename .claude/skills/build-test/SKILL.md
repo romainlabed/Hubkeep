@@ -83,6 +83,8 @@ Un MCP qui marche des deux côtés (`servers.rs`, vérifié le 2026-12-23 avec u
 - Preuve rapide : `HOME=<données>/home-wsl claude mcp list` depuis ce dossier affiche « Connected » sans toucher aux vrais réglages.
 - Les agents lancés par Hubkeep tournent dans WSL : la case d'un projet reste grisée tant que le MCP n'est pas connecté à WSL.
 
+Depuis le chat (`/mcp` et `/skills`, `components/slashTools.tsx`, vérifié le 2026-12-23) : Claude et Codex voient un skill ajouté dans le dossier du projet sans redémarrer ; Antigravity ne lit les siens qu'au démarrage, d'où `update_conversation` avec `restart: true`. Un MCP demande toujours un redémarrage du processus (la conversation est gardée). Dans un worktree, le skill va dans cette copie : propriétaire `c<id de la conversation>` dans `skills.rs`. Piège d'un test par CDP : la liste du chat se clique par `.chat-open` ; si rien n'est trouvé, on teste sans le voir l'écran « Nouvelle conversation ».
+
 Avant d'ajouter une classe CSS, chercher son nom dans `styles.css` : `.pick` et `.count` existaient déjà et la nouvelle règle modifiait d'autres écrans.
 
 ## Tester le Chat (Claude, Codex, Antigravity) en vrai
