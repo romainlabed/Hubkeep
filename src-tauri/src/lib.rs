@@ -158,7 +158,8 @@ pub fn apply_shortcuts(app: &AppHandle, s: &Settings) -> Vec<String> {
 /// Quit, after asking when an agent would be stopped in the middle of its work.
 fn ask_quit(app: &AppHandle) {
     let state = app.state::<Shared>();
-    let busy = convo::busy(&state.db.lock().unwrap()) + pty::busy(&state);
+    let chats = convo::busy(&state.db.lock().unwrap()); // on its own: the next one locks the database too
+    let busy = chats + pty::busy(&state);
     if busy == 0 {
         return app.exit(0);
     }
