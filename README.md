@@ -37,7 +37,7 @@ You run several Claude Code agents across a handful of projects. One waits for a
 - 🧩 **Skills**: every global and project skill with its description. Create, edit, copy to other projects for all agents, and see when copies of the same skill no longer match.
 - ⚡ **Quick capture** from anywhere: one global shortcut for a note, another that takes a screenshot first, and key combos after (e.g. start voice typing). Unsaved captures are kept until you cancel them.
 - ✨ **Built-in assistant**, run by the tool of your choice (Claude Code, Codex or Antigravity) on your own plan, no API key: it turns each capture into a ticket, reads the project's code and writes a detailed plan an agent can carry out, then session summaries and daily recaps. It may only read your files, and everything it does to a ticket can be undone.
-- 🎨 **Yours to arrange**: one color per agent state, the same everywhere, and several looks for the agents and the quotas in the title bar and on the dashboard.
+- 🎨 **Yours to arrange**: one color per agent state, the same everywhere, several looks for the agents and the quotas in the title bar and on the dashboard, and a bar under each conversation you arrange yourself.
 - 🔔 **Notifications**: a bell panel plus Windows notifications with the project's logo when an agent asks something, needs a permission, or has completely finished (never while a background shell still runs). Click one to open the agent's conversation or terminal.
 
 Everything stays on your machine: a local SQLite database and a local server on `127.0.0.1`.
@@ -217,7 +217,7 @@ Each tool has its own switch in **Settings → MCP server**, with *Allow all* an
 
 ## Settings
 
-Everything is configurable and saves on its own: theme, accent color, language (English, French), density and text size; the colors of the agents, what the title bar and the dashboard show and how often the quotas are read; start with Windows and minimize to tray; the two quick-capture shortcuts; when the assistant triages the inbox; project roots and grouping folders; what agents may do in a new conversation, whether they open in the app or in Windows Terminal, and how many the orchestrator may run at once; the terminal commands used to resume a session or launch an agent from a ticket; the tool, model and effort of the assistant; which notifications fire; recap schedule and health refresh; automatic updates.
+Everything is configurable and saves on its own: theme, accent color, language (English, French), density and text size; the colors of the agents, what the title bar and the dashboard show and how often the quotas are read; the order, look and size of each element of the bar under a conversation; start with Windows and minimize to tray; the two quick-capture shortcuts; when the assistant triages the inbox; project roots and grouping folders; what agents may do in a new conversation, whether they open in the app or in Windows Terminal, and how many the orchestrator may run at once; the terminal commands used to resume a session or launch an agent from a ticket; the tool, model and effort of the assistant; which notifications fire; recap schedule and health refresh; automatic updates.
 
 ## Your data
 
