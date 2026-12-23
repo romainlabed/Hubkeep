@@ -13,9 +13,9 @@ import { ChatPage } from "./pages/Chat";
 import { AssistantPage } from "./pages/Assistant";
 import { Dashboard } from "./pages/Dashboard";
 import { InboxPage, RecapsPage } from "./pages/Misc";
-import { Toaster } from "./components/controls";
+import { Asker, Toaster } from "./components/controls";
 import { Modal } from "./components/ui";
-import { ProjectDetail } from "./pages/ProjectDetail";
+import { isCanvas, ProjectDetail } from "./pages/ProjectDetail";
 import { Projects } from "./pages/Projects";
 import { SettingsPage } from "./pages/Settings";
 import { StatsPage } from "./pages/Stats";
@@ -59,6 +59,7 @@ export default function App() {
   useEffect(() => {
     const uns = [
       listen<number>("hub://open-chat", (e) => go({ name: "chat", chatId: e.payload })),
+      listen<{ module: number; workspace: number; project: number }>("hub://open-module", ({ payload: m }) => go({ name: "project", projectId: m.project, workspaceId: m.workspace, moduleId: m.module })),
       listen<number>("hub://quit", (e) => setQuitting(e.payload)),
     ];
     return () => uns.forEach((u) => u.then((f) => f()));
@@ -97,18 +98,20 @@ export default function App() {
   // capture goes to the project the most recent agent works on
   const defaultProject = dash.data?.sessions[0]?.project_id ?? null;
 
+  const canvas = page.name === "project" && isCanvas(page.tab);
+
   return (
     <LangContext.Provider value={settings.language}>
       <div className="app">
         <TitleBar dash={dash.data} bar={settings.top_bar} theme={theme} onTheme={toggleTheme} go={go} />
         <div className="body">
-          <Sidebar page={page} go={go} onMode={(chat) => go(chat ? lastChat(localStorage.getItem(CHAT_KEY)) : hub.current)} dash={dash.data} onCapture={() => setCapture({ id: Date.now(), files: [] })} />
-          <main className={`main ${page.name === "chat" ? "chat-main" : ""}`}>
+          <Sidebar page={page} mini={canvas} go={go} onMode={(chat) => go(chat ? lastChat(localStorage.getItem(CHAT_KEY)) : hub.current)} dash={dash.data} onCapture={() => setCapture({ id: Date.now(), files: [] })} />
+          <main className={`main ${page.name === "chat" ? "chat-main" : canvas ? "canvas-main" : ""}`}>
             <UpdateBanner enabled={settings.auto_update} />
             {page.name === "dashboard" && <Dashboard bar={settings.dashboard_linked ? settings.top_bar : settings.dashboard_bar} go={go} />}
             {page.name === "stats" && <StatsPage key={page.tab} go={go} day={page.tab} />}
             {page.name === "projects" && <Projects go={go} dormantDays={settings.dormant_days} />}
-            {page.name === "project" && page.projectId && <ProjectDetail id={page.projectId} tab={page.tab} go={go} dormantDays={settings.dormant_days} />}
+            {page.name === "project" && page.projectId && <ProjectDetail id={page.projectId} page={page} go={go} settings={settings} />}
             {page.name === "inbox" && <InboxPage go={go} />}
             {page.name === "assistant" && <AssistantPage settings={settings} onChange={setSettings} go={go} />}
             {page.name === "recaps" && <RecapsPage />}
@@ -116,6 +119,7 @@ export default function App() {
           </main>
         </div>
         <Toaster />
+        <Asker />
         {settingsTab && (
           <Modal className="settings-modal" title={tr("settings")} onClose={() => setSettingsTab(null)}>
             <SettingsPage settings={settings} onChange={setSettings} tab={settingsTab} />

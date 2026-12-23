@@ -1,16 +1,20 @@
 import { CircleDot, Hourglass, Loader2, Moon, Terminal, X } from "lucide-react";
-import { ReactNode, useEffect, useState } from "react";
+import { ReactNode, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { api, type SessionState } from "../lib/api";
 import { useT } from "../lib/i18n";
 
 export function Modal({ title, onClose, children, wide, small, footer, className = "" }: { title: ReactNode; onClose: () => void; children: ReactNode; wide?: boolean; small?: boolean; className?: string; footer?: ReactNode }) {
+  const back = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    // the one on top only
+    const k = (e: KeyboardEvent) => e.key === "Escape" && [...document.querySelectorAll(".modal-backdrop")].at(-1) === back.current && onClose();
     window.addEventListener("keydown", k);
     return () => window.removeEventListener("keydown", k);
   }, [onClose]);
-  return (
-    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+  // out of its parents: a zoomed canvas would hold it back
+  return createPortal(
+    <div ref={back} className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className={`modal ${wide ? "wide" : ""} ${small ? "small" : ""} ${className}`} role="dialog" aria-modal="true">
         <header className="modal-head">
           <h2>{title}</h2>
@@ -21,7 +25,8 @@ export function Modal({ title, onClose, children, wide, small, footer, className
         <div className="modal-body">{children}</div>
         {footer && <footer className="modal-foot">{footer}</footer>}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

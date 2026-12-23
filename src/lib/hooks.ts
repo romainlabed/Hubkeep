@@ -55,3 +55,14 @@ export function useAction() {
   }, []);
   return { busy, error, run, setError };
 }
+
+/** "light" or "dark", as applied to the page. */
+export function useTheme() {
+  const [theme, setTheme] = useState(document.documentElement.dataset.theme);
+  useEffect(() => {
+    const o = new MutationObserver(() => setTheme(document.documentElement.dataset.theme));
+    o.observe(document.documentElement, { attributeFilter: ["data-theme"] });
+    return () => o.disconnect();
+  }, []);
+  return theme;
+}

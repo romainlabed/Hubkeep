@@ -1,6 +1,8 @@
 import { AlertCircle, Check, ChevronDown, Minus, Plus, RotateCcw } from "lucide-react";
 import { ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useT } from "../lib/i18n";
+import { Modal } from "./ui";
 
 export type Option<T> = { value: T; label: ReactNode };
 
@@ -344,6 +346,23 @@ export function Toaster() {
     return () => { pushToast = null; clearTimeout(timer); };
   }, []);
   return msg ? createPortal(<div key={msg.id} className={`toast ${msg.bad ? "bad" : ""}`} role="status">{msg.bad ? <AlertCircle size={15} /> : <Check size={15} />} {msg.text}</div>, document.body) : null;
+}
+
+// a yes or no question in the app's own style, instead of the browser's confirm()
+let pushAsk: ((a: { text: string; yes?: string; done: (ok: boolean) => void }) => void) | null = null;
+/** Resolves to true when the user goes ahead. `yes`: the label of the button, "Delete" by default. */
+export const ask = (text: string, yes?: string) => new Promise<boolean>((done) => (pushAsk ? pushAsk({ text, yes, done }) : done(false)));
+
+export function Asker() {
+  const t = useT();
+  const [q, setQ] = useState<{ text: string; yes?: string; done: (ok: boolean) => void } | null>(null);
+  useEffect(() => { pushAsk = setQ; return () => { pushAsk = null; }; }, []);
+  if (!q) return null;
+  const end = (ok: boolean) => { q.done(ok); setQ(null); };
+  return (
+    <Modal small title={q.text} onClose={() => end(false)} className="asker"
+      footer={<><button className="btn" onClick={() => end(false)}>{t("cancel")}</button><button className="btn danger" autoFocus onClick={() => end(true)}>{q.yes ?? t("delete")}</button></>}>{null}</Modal>
+  );
 }
 
 const IS_MAC = navigator.userAgent.includes("Mac");

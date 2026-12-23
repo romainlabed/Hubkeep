@@ -1,7 +1,7 @@
 import { AlertTriangle, Bot, CheckCircle2, FilePlus2, Hourglass, Inbox as InboxIcon, Loader2, RotateCcw, Undo2, Wand2 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import { ItemModal, KIND_ICON, STATUS_ICON } from "../components/Backlog";
-import { Slider, toast } from "../components/controls";
+import { ask, Slider, toast } from "../components/controls";
 import type { Page } from "../components/Shell";
 import { Empty, ErrorLine, Modal, Spinner } from "../components/ui";
 import { api, type Item, type Run, type Settings } from "../lib/api";
@@ -43,7 +43,7 @@ export function AssistantPage({ settings, onChange, go }: { settings: Settings; 
   const openItem = (r: Run) => run(async () => setOpen((await api.listItems(r.project_id)).find((i) => i.id === r.item_id) ?? null));
   const undo = (r: Run) =>
     run(async () => {
-      if (!(await api.undoRun(r.id, false)) && confirm(t("undoChanged"))) await api.undoRun(r.id, true);
+      if (!(await api.undoRun(r.id, false)) && (await ask(t("undoChanged"), t("restore")))) await api.undoRun(r.id, true);
     });
 
   const agent = settings.assistant_agent;
