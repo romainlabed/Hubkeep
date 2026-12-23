@@ -1,18 +1,19 @@
 import { listen } from "@tauri-apps/api/event";
-import { ArrowUp, Bot, ChevronDown, ChevronRight, Copy, FolderGit2, FolderOpen, GitBranch, Hourglass, Image, Paperclip, RefreshCw, Square, X } from "lucide-react";
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ArrowUp, Bot, Check, ChevronDown, ChevronRight, Copy, FolderGit2, FolderOpen, GitBranch, Hourglass, Image, Paperclip, RefreshCw, Square, Timer, X } from "lucide-react";
+import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useFileDrop } from "../components/Capture";
 import { Select, toast } from "../components/controls";
 import { RichMarkdown } from "../components/Readme";
 import type { Page } from "../components/Shell";
 import { Empty, ErrorLine, ProjectLogo, Spinner } from "../components/ui";
-import { api, toUploads, type AgentId, type AgentInfo, type Ask, type ChatMode, type Conversation, type ConversationData, type Entry, type Settings, type Upload } from "../lib/api";
+import { api, toUploads, type AgentCommand, type AgentId, type AgentInfo, type Ask, type ChatMode, type Conversation, type ConversationData, type Entry, type Settings, type Upload } from "../lib/api";
 import { AGENT_IDS, AgentLogo, AgentMark, AGENTS, defaultsOf, LimitPill, problemKind, refreshAgents, useAgents, UsePill } from "../lib/agents";
-import { compact } from "../lib/format";
+import { compact, precise, usd } from "../lib/format";
 import { useAction, useLive } from "../lib/hooks";
-import { useLang, useT, type Key } from "../lib/i18n";
+import { useLang, useT, type Key, type Lang } from "../lib/i18n";
 
-const MODES: Record<ChatMode, Key> = { ask: "mAsk", edits: "mEdits", auto: "mAuto", plan: "mPlan" };
+const MODES: Record<ChatMode, Key> = { ask: "mAsk", edits: "mEdits", auto: "mAuto", bypass: "mBypass", plan: "mPlan" };
+const MODE_HINTS: Record<ChatMode, Key> = { ask: "mAskHint", edits: "mEditsHint", auto: "mAutoHint", bypass: "mBypassHint", plan: "mPlanHint" };
 const modesOf = (agent: AgentId) => (Object.keys(MODES) as ChatMode[]).filter((m) => m !== "plan" || agent !== "codex");
 
 export function ChatPage({ page, go, settings }: { page: Page; go: (p: Page) => void; settings: Settings }) {
@@ -44,9 +45,12 @@ function useOnScreen(id: number, root: React.RefObject<HTMLElement | null>, read
 
 // ---------------------------------------------------------------- what the backend sends
 
-type Change = { id: number; conversation?: Conversation; asks?: Ask[]; entry?: Entry; delta?: { key: string; kind: Entry["kind"]; text: string; at: number } };
+type Change = { id: number; conversation?: Conversation; asks?: Ask[]; entry?: Entry; worked_ms?: number; delta?: { key: string; kind: Entry["kind"]; text: string; at: number } };
 
-function apply(d: ConversationData, c: Change): ConversationData {
+type Shown = ConversationData & { start: number }; // when the turn would have begun, had it never waited for the user
+const startOf = (worked: number) => Date.now() - worked;
+
+function apply(d: Shown, c: Change): Shown {
   if (c.entry) {
     const i = d.entries.findIndex((e) => e.key === c.entry!.key);
     d = { ...d, entries: i < 0 ? [...d.entries, c.entry] : d.entries.map((e, j) => (j === i ? c.entry! : e)) };
@@ -58,11 +62,11 @@ function apply(d: ConversationData, c: Change): ConversationData {
     // already there when the page loaded in the middle of a text
     else if ((d.entries[i].data.text ?? "").length === at) d = { ...d, entries: d.entries.map((e, j) => (j === i ? { ...e, data: { ...e.data, text: e.data.text + text } } : e)) };
   }
-  return { ...d, conversation: c.conversation ?? d.conversation, asks: c.asks ?? d.asks };
+  return { ...d, conversation: c.conversation ?? d.conversation, asks: c.asks ?? d.asks, start: c.worked_ms === undefined ? d.start : startOf(c.worked_ms) };
 }
 
 function useConversation(id: number) {
-  const [data, setData] = useState<ConversationData | null>(null);
+  const [data, setData] = useState<Shown | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
@@ -74,7 +78,7 @@ function useConversation(id: number) {
     });
     un.then(() => api.getConversation(id)).then((d) => {
       if (!live) return;
-      setData((early ?? []).reduce(apply, d));
+      setData((early ?? []).reduce(apply, { ...d, start: startOf(d.worked_ms) }));
       early = null;
     }, (e) => live && setError(String(e)));
     return () => { live = false; un.then((f) => f()); };
@@ -102,6 +106,7 @@ export function ConversationView({ id, agents, go, embedded, onInfo, onReset }: 
   const stick = useRef(true);
   const busy = data?.conversation.state === "working" || data?.conversation.state === "waiting";
   const busyRef = useRef(busy);
+  const commands = useCommands(data?.conversation.agent, data?.conversation.cwd, agents);
   busyRef.current = busy;
 
   useLayoutEffect(() => {
@@ -111,7 +116,7 @@ export function ConversationView({ id, agents, go, embedded, onInfo, onReset }: 
     // before the others: a menu or a window that is open takes Escape for itself
     const k = (e: KeyboardEvent) => {
       if (embedded && !root.current?.contains(document.activeElement)) return;
-      if (e.key === "Escape" && busyRef.current && !document.querySelector(".modal-backdrop, .popover, .chat-rename")) api.interruptConversation(id);
+      if (e.key === "Escape" && busyRef.current && !document.querySelector(".modal-backdrop, .popover, .chat-rename, .slash-menu")) api.interruptConversation(id);
     };
     window.addEventListener("keydown", k, true);
     return () => window.removeEventListener("keydown", k, true);
@@ -123,6 +128,8 @@ export function ConversationView({ id, agents, go, embedded, onInfo, onReset }: 
   const name = AGENTS[c.agent].name;
   const hidden = Math.max(0, entries.length - shown);
   const patch = (p: Parameters<typeof api.updateConversation>[1]) => api.updateConversation(id, p).catch((e) => toast(String(e), true));
+  const choice: Choice = c.role === "orchestrator" ? { model: c.model, effort: c.effort } : c;
+  const clear = onReset ?? (() => go({ name: "chat", projectId: c.project_id ?? undefined, tab: c.project_id ? undefined : "none", agent: c.agent }));
   return (
     <div className={`convo ai-${c.agent}`} ref={root}>
       <header className="convo-head">
@@ -135,23 +142,41 @@ export function ConversationView({ id, agents, go, embedded, onInfo, onReset }: 
           {hidden > 0 && <button className="btn small ghost" onClick={() => { stick.current = false; setShown(shown + PAGE); }}>{t("cEarlier", { n: hidden })}</button>}
           {entries.slice(hidden).map((e) => <EntryView key={e.key} e={e} agent={c.agent} cwd={c.cwd} projectId={c.project_id ?? undefined} />)}
           {asks.map((a) => <AskCard key={a.id} ask={a} c={c} />)}
-          {c.state === "working" && <p className="convo-busy" role="status"><span className={`glyph ai-${c.agent}`}><AgentLogo agent={c.agent} /></span> {t("cBusy", { a: name })}</p>}
+          {c.state === "working" && <p className="convo-busy" role="status"><span className={`glyph ai-${c.agent}`}><AgentLogo agent={c.agent} /></span> {t("cBusy", { a: name })} <Elapsed start={data.start} /></p>}
         </div>
       </div>
-      <Composer draftKey={String(id)} quiet={embedded} agent={c.agent} busy={busy} onStop={() => api.interruptConversation(id)}
+      <Composer draftKey={String(id)} slash={slashOf(t, c.agent, agents[c.agent], c.role === "orchestrator" ? [] : commands, choice, patch, clear)} quiet={embedded} agent={c.agent} busy={busy} onStop={() => api.interruptConversation(id)}
         onSend={async (text, files) => { stick.current = true; await api.sendMessage(id, text, files); }}
         placeholder={busy ? t("cQueue", { a: name }) : t("cPlaceholder", { a: name })}>
-        <Choices agent={c.agent} info={agents[c.agent]} value={c.role === "orchestrator" ? { model: c.model, effort: c.effort } : c} onChange={patch} />
+        <Choices agent={c.agent} info={agents[c.agent]} value={choice} onChange={patch} />
       </Composer>
-      <InfoBar c={c} info={agents[c.agent]} />
+      <InfoBar c={c} info={agents[c.agent]} entries={entries} />
     </div>
   );
+}
+
+/** Seconds going by while the agent works. */
+function Elapsed({ start }: { start: number }) {
+  const [, tick] = useState(0);
+  useEffect(() => { const i = setInterval(() => tick((n) => n + 1), 1000); return () => clearInterval(i); }, []);
+  return <span className="elapsed">{precise(Math.max(0, Date.now() - start))}</span>;
+}
+
+const dollars = (n: number, lang: Lang) => (n < 0.01 ? `< ${usd(0.01, lang)}` : usd(n, lang));
+
+/** "2 min 14 s · 45 k tokens · 0,32 $", without what the agent does not tell. */
+function Used({ ms, tokens, cost }: { ms: number; tokens: number; cost: number }) {
+  const t = useT();
+  const lang = useLang();
+  const parts = [ms > 0 && precise(ms), tokens > 0 && t("uTokens", { n: compact(tokens, lang) }), cost > 0 && <b>{dollars(cost, lang)}</b>].filter(Boolean);
+  return <>{parts.map((p, i) => <Fragment key={i}>{i > 0 && " · "}{p}</Fragment>)}</>;
 }
 
 const Glyph = ({ children }: { children: React.ReactNode }) => <span className="glyph" aria-hidden>{children}</span>;
 
 const EntryView = memo(function EntryView({ e, agent, cwd, projectId }: { e: Entry; agent: AgentId; cwd: string; projectId?: number }) {
   const t = useT();
+  const lang = useLang();
   const [open, setOpen] = useState(false);
   const d = e.data;
   switch (e.kind) {
@@ -183,6 +208,8 @@ const EntryView = memo(function EntryView({ e, agent, cwd, projectId }: { e: Ent
       const code: Partial<Record<string, Key>> = { interrupted: "cInterrupted", cut: "cCut", compacted: "cCompacted", retry: "cRetry" };
       return <div className="line notice-line"><Glyph>⎿</Glyph><div>{code[d.code ?? ""] ? t(code[d.code!]!) : d.code}{d.text && ` (${d.text})`}</div></div>;
     }
+    case "turn":
+      return <div className="turn-end" title={d.tokens ? [t("uDetail", { i: compact(d.input ?? 0, lang), c: compact(d.cached ?? 0, lang), o: compact(d.output ?? 0, lang) }), d.cost && t("uCost")].filter(Boolean).join("\n") : undefined}><Used ms={d.ms ?? 0} tokens={d.tokens ?? 0} cost={d.cost ?? 0} /></div>;
     case "error":
       return <div className="line failure"><Glyph>✕</Glyph><div><Problem agent={agent} error={d.text ?? ""} /></div></div>;
   }
@@ -303,8 +330,54 @@ function AskCard({ ask, c }: { ask: Ask; c: Conversation }) {
 
 const drafts = new Map<string, { text: string; files: Upload[] }>(); // unsent messages, kept while the app is open
 
-export function Composer({ draftKey, initial, agent, busy, disabled, quiet, placeholder, onSend, onStop, children }: {
-  draftKey: string; quiet?: boolean; initial?: string; agent: AgentId; busy?: boolean; disabled?: boolean; placeholder: string;
+/** Something to choose after a "/": sent to the agent as it is, unless Hubkeep does it itself (`run`, or one of `options`). */
+type Slash = { name: string; description: string; hint?: string; run?: () => void; options?: SlashOption[] };
+type SlashOption = { name: string; description: string; on: boolean; run: () => void };
+
+// done by Hubkeep, or only of use in a terminal
+const NOT_HERE = new Set(["model", "effort", "clear", "rename", "color", "focus", "agents", "heapdump", "workflow-launch-exec", "extra-usage"]);
+
+function slashOf(t: ReturnType<typeof useT>, agent: AgentId, info: AgentInfo | undefined, commands: AgentCommand[], value: Choice, onChange: (p: Partial<Choice>) => void, onClear?: () => void): Slash[] {
+  const d = defaultsOf(info, value.model);
+  const pick = <K extends keyof Choice>(k: K, v: Choice[K], name: string, description = "") => ({ name, description, on: value[k] === v, run: () => onChange(k === "model" ? withModel(info, value, v as string) : { [k]: v }) });
+  return [
+    ...(onClear ? [{ name: "clear", description: t("sClear"), run: onClear }] : []),
+    { name: "model", description: t("sModel"), options: [pick("model", "", t("cDefaultModel"), d.model), ...(info?.models ?? []).map((m) => pick("model", m.value, m.name))] },
+    ...(d.efforts?.length ? [{ name: "effort", description: t("sEffort"), options: [pick("effort", "", t("cDefaultEffort"), d.effort ?? ""), ...d.efforts.map((e) => pick("effort", e, e))] }] : []),
+    ...(value.mode ? [{ name: "permissions", description: t("sPermissions"), options: modesOf(agent).map((m) => pick("mode", m, t(MODES[m]), t(MODE_HINTS[m]))) }] : []),
+    ...(value.mode && agent !== "codex" ? [{ name: "plan", description: t("sPlan"), run: () => onChange({ mode: "plan" }) }] : []),
+    ...commands.filter((c) => !NOT_HERE.has(c.name)),
+  ];
+}
+
+/** Claude's commands in a folder ("" = no project). The other agents do not tell theirs. */
+function useCommands(agent: AgentId | undefined, cwd: string | undefined, agents: Partial<Record<AgentId, AgentInfo>>) {
+  const [list, setList] = useState<AgentCommand[]>([]);
+  useEffect(() => {
+    let live = true;
+    if (agent === "claude" && cwd !== undefined) api.agentCommands(cwd).then((l) => live && setList(l), () => {});
+    else setList([]);
+    return () => { live = false; };
+  }, [agent, cwd, agents]); // `agents` is read again when a conversation learns its commands
+  return list;
+}
+
+/** What fits the text being typed: names while it is "/na", then the options of a command of ours. */
+function slashRows(slash: Slash[], text: string): { of?: Slash; rows: (Slash | SlashOption)[] } {
+  const [, name, rest] = /^\/(\S*)(?: (.*))?$/.exec(text) ?? [];
+  if (name === undefined) return { rows: [] };
+  const fits = <T extends { name: string }>(list: T[], q: string) => {
+    const rank = (n: string) => (n === q ? 0 : n.startsWith(q) ? 1 : n.includes(q) ? 2 : 3);
+    const ranked = list.map((x) => ({ x, r: rank(x.name.toLowerCase()) })).filter((x) => x.r < 3);
+    return ranked.sort((a, b) => a.r - b.r).map((x) => x.x);
+  };
+  if (rest === undefined) return { rows: fits(slash, name.toLowerCase()) };
+  const of = slash.find((c) => c.options && c.name === name);
+  return { of, rows: of ? fits(of.options!, rest.trim().toLowerCase()) : [] };
+}
+
+export function Composer({ draftKey, slash = [], initial, agent, busy, disabled, quiet, placeholder, onSend, onStop, children }: {
+  draftKey: string; slash?: Slash[]; quiet?: boolean; initial?: string; agent: AgentId; busy?: boolean; disabled?: boolean; placeholder: string;
   onSend: (text: string, files: Upload[]) => Promise<void>; onStop?: () => void; children?: React.ReactNode;
 }) {
   const t = useT();
@@ -312,16 +385,31 @@ export function Composer({ draftKey, initial, agent, busy, disabled, quiet, plac
   const [files, setFiles] = useState<Upload[]>(drafts.get(draftKey)?.files ?? []);
   const { busy: sending, error, run } = useAction();
   const picker = useRef<HTMLInputElement>(null);
+  const area = useRef<HTMLTextAreaElement>(null);
+  const menuId = useId();
   const add = useCallback((f: Upload[]) => setFiles((x) => [...x, ...f]), []);
   const drop = useFileDrop(add);
   useEffect(() => { drafts.set(draftKey, { text, files }); }, [draftKey, text, files]);
-  const ready = !sending && !disabled && (!!text.trim() || files.length > 0);
-  const send = () => ready && run(async () => {
-    await onSend(text, files);
+  const [shut, setShut] = useState<string | null>(null); // the text for which the menu was closed
+  const [active, setActive] = useState(0);
+  const menu = useRef<HTMLDivElement>(null);
+  const { of, rows: fitting } = slashRows(slash, text);
+  const rows = shut === text ? [] : fitting;
+  const write = (x: string) => { setText(x); setActive(0); setShut(null); };
+  useEffect(() => { menu.current?.querySelector(".active")?.scrollIntoView({ block: "nearest" }); }, [active, text]);
+  // a command of ours is not a message for the agent
+  const ready = !sending && !disabled && !of && (!!text.trim() || files.length > 0);
+  const send = (what = text) => !sending && !disabled && run(async () => {
+    await onSend(what, files);
     drafts.delete(draftKey);
     setText("");
     setFiles([]);
   });
+  const choose = (r: Slash | SlashOption, complete = false) => {
+    if (r.run) { write(""); r.run(); }
+    else if (("options" in r && r.options) || complete || ("hint" in r && r.hint && text !== `/${r.name}`)) { write(`/${r.name} `); area.current?.focus(); }
+    else send(`/${r.name}`);
+  };
   return (
     <div className={`composer ai-${agent}`} {...drop}>
       <ErrorLine error={error} />
@@ -335,13 +423,33 @@ export function Composer({ draftKey, initial, agent, busy, disabled, quiet, plac
           ))}
         </div>
       )}
+      {rows.length > 0 && (
+        <div ref={menu} id={menuId} className="slash-menu" role="listbox" aria-label={t("sMenu")} onMouseDown={(e) => e.preventDefault()}>
+          {rows.map((r, i) => (
+            <div key={r.name} id={`${menuId}-${i}`} role="option" aria-selected={i === active} className={i === active ? "active" : ""} onMouseMove={() => setActive(i)} onClick={() => choose(r)}>
+              <b>{of ? r.name : `/${r.name}`}{"hint" in r && r.hint && <i> {r.hint}</i>}</b>
+              <span>{r.description}</span>
+              {"on" in r && r.on && <Check size={14} />}
+            </div>
+          ))}
+        </div>
+      )}
       <div className="composer-text">
         <span className="glyph" aria-hidden>❯</span>
-        <textarea autoFocus={!quiet} rows={1} value={text} placeholder={placeholder} aria-label={placeholder} onChange={(e) => setText(e.target.value)}
+        <textarea ref={area} autoFocus={!quiet} rows={1} value={text} placeholder={placeholder} aria-label={placeholder} onChange={(e) => write(e.target.value)}
+          aria-controls={rows.length ? menuId : undefined} aria-activedescendant={rows.length ? `${menuId}-${active}` : undefined}
           onKeyDown={(e) => {
+            if (rows.length && !e.nativeEvent.isComposing) {
+              const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+              const done = step ? () => setActive((active + step + rows.length) % rows.length)
+                : e.key === "Escape" ? () => { e.stopPropagation(); setShut(text); }
+                : e.key === "Tab" && !e.shiftKey ? () => choose(rows[active], true)
+                : e.key === "Enter" && !e.shiftKey ? () => choose(rows[active]) : null;
+              if (done) { e.preventDefault(); return done(); }
+            }
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
-              send();
+              if (ready) send();
             }
           }} />
       </div>
@@ -350,14 +458,18 @@ export function Composer({ draftKey, initial, agent, busy, disabled, quiet, plac
         <button className="icon-btn" onClick={() => picker.current?.click()} aria-label={t("addFiles")} title={t("pasteHint")}><Paperclip size={16} /></button>
         {children}
         <span className="grow" />
-        {busy && <button className="btn small danger" onClick={onStop} title={t("cStop")}><Square size={12} fill="currentColor" /> {t("cStop")}</button>}
-        <button className="send" disabled={!ready} onClick={send} aria-label={t("send")} title={t("send")}>{sending ? <Spinner /> : <ArrowUp size={17} />}</button>
+        {busy && <button className="icon-btn" onClick={onStop} title={t("cStop")} aria-label={t("cStop")}><Square size={13} fill="currentColor" /></button>}
+        <button className="send" disabled={!ready} onClick={() => send()} aria-label={t("send")} title={t("send")}>{sending ? <Spinner /> : <ArrowUp size={17} />}</button>
       </div>
     </div>
   );
 }
 
 type Choice = { model: string; effort: string; mode?: ChatMode };
+
+/** Another model, and the default effort when it does not know the one chosen. */
+const withModel = (info: AgentInfo | undefined, value: Choice, model: string): Partial<Choice> =>
+  ({ model, ...(value.effort && !info?.models.find((x) => x.value === model)?.efforts?.includes(value.effort) ? { effort: "" } : {}) });
 
 /** Model, effort and, in a conversation, permissions, as the agent offers them. */
 export function Choices({ agent, info, value, className = "bare", onChange }: { agent: AgentId; info?: AgentInfo; value: Choice; className?: string; onChange: (p: Partial<Choice>) => void }) {
@@ -370,15 +482,30 @@ export function Choices({ agent, info, value, className = "bare", onChange }: { 
   return (
     <>
       <Select className={className} label={t("cModel")} value={value.model} options={options(models.map((m) => m.value), named(t("cDefaultModel"), byDefault.model), value.model, (v) => models.find((m) => m.value === v)?.name ?? v)}
-        onChange={(m) => onChange({ model: m, ...(value.effort && !models.find((x) => x.value === m)?.efforts?.includes(value.effort) ? { effort: "" } : {}) })} />
+        onChange={(m) => onChange(withModel(info, value, m))} />
       {(efforts.length > 0 || value.effort) && <Select className={className} label={t("cEffort")} value={value.effort} options={options(efforts, named(t("cDefaultEffort"), byDefault.effort), value.effort)} onChange={(effort) => onChange({ effort })} />}
-      {value.mode && <Select<ChatMode> className={className} label={t("cMode")} value={value.mode} options={modesOf(agent).map((m) => ({ value: m, label: t(MODES[m]) }))} onChange={(mode) => onChange({ mode })} />}
+      {value.mode && <Select<ChatMode> className={className} label={t("cMode")} value={value.mode} options={modesOf(agent).map((m) => ({ value: m, label: t(MODES[m]), hint: t(MODE_HINTS[m]) }))} onChange={(mode) => onChange({ mode })} />}
     </>
   );
 }
 
 type Told = Pick<Conversation, "agent" | "model"> & Partial<Conversation>;
-function InfoBar({ c, info }: { c: Told; info?: AgentInfo }) {
+/** Since the conversation began. The agent's own total also has what was done in a terminal. */
+function totalOf(entries: Entry[]) {
+  const all = { ms: 0, tokens: 0, cost: 0 };
+  let told: Entry["data"]["total"];
+  for (const { kind, data: d } of entries) {
+    if (kind !== "turn") continue;
+    all.ms += d.ms ?? 0;
+    all.tokens += d.tokens ?? 0;
+    all.cost += d.cost ?? 0;
+    told = d.total ?? told;
+  }
+  return { ms: all.ms, tokens: Math.max(all.tokens, told?.tokens ?? 0), cost: Math.max(all.cost, told?.cost ?? 0) };
+}
+
+function InfoBar({ c, info, entries = [] }: { c: Told; info?: AgentInfo; entries?: Entry[] }) {
+  const total = totalOf(entries);
   const t = useT();
   const lang = useLang();
   const used = c.context && c.context_window ? Math.min(100, Math.round((c.context / c.context_window) * 100)) : null;
@@ -388,6 +515,7 @@ function InfoBar({ c, info }: { c: Told; info?: AgentInfo }) {
       <span className="infobar-ai"><AgentMark agent={c.agent} size={22} /> {AGENTS[c.agent].name}{model && <small>{model}</small>}</span>
       {c.branch && <span title={c.cwd && t("iFolder", { d: c.cwd })}><GitBranch size={12} /> {c.branch}</span>}
       {used !== null && <UsePill value={used} title={t("iContextHint", { u: compact(c.context!, lang), w: compact(c.context_window!, lang) })}>{t("iContext")}</UsePill>}
+      {(total.ms > 0 || total.tokens > 0) && <span title={[t("uTotal"), total.cost > 0 && t("uCost")].filter(Boolean).join("\n")}><Timer size={13} /> <span><Used {...total} /></span></span>}
       <span className="grow" />
       {info?.limits.map((l, i) => <LimitPill key={i} l={l} />)}
     </div>
@@ -414,6 +542,8 @@ export function NewConversation({ page, go, agents, settings, embedded }: { page
   const [checking, setChecking] = useState(false);
   const info = agents[agent];
   const choice: Choice & { mode: ChatMode } = { model: "", effort: "", ...models[agent], mode: mode === "plan" && agent === "codex" ? "edits" : mode };
+  const commands = useCommands(agent, projects.data?.find((p) => p.id === project)?.path ?? "", agents);
+  const change = ({ mode: m, ...rest }: Partial<Choice>) => { if (m) setMode(m); if (Object.keys(rest).length) setModels({ ...models, [agent]: { model: choice.model, effort: choice.effort, ...rest } }); };
   const list = projects.data?.filter((p) => p.status !== "archived" || p.id === project) ?? [];
   const known = project === null || !projects.data || list.some((p) => p.id === project);
 
@@ -463,8 +593,8 @@ export function NewConversation({ page, go, agents, settings, embedded }: { page
           )}
           {copy && known && project !== null && <input className="mono" autoFocus value={branch} placeholder="feat/…" aria-label={t("cBranch")} title={t("cBranch")} onChange={(e) => setBranch(e.target.value)} />}
         </div>
-        <Composer draftKey={draftKey} quiet={!!embedded} initial={page.draft} agent={agent} placeholder={t("cPlaceholder", { a: AGENTS[agent].name })} disabled={copy && project !== null && !branch.trim()} onSend={send}>
-          <Choices agent={agent} info={info} value={choice} onChange={({ mode: m, ...rest }) => { if (m) setMode(m); if (Object.keys(rest).length) setModels({ ...models, [agent]: { model: choice.model, effort: choice.effort, ...rest } }); }} />
+        <Composer draftKey={draftKey} slash={slashOf(t, agent, info, commands, choice, change)} quiet={!!embedded} initial={page.draft} agent={agent} placeholder={t("cPlaceholder", { a: AGENTS[agent].name })} disabled={copy && project !== null && !branch.trim()} onSend={send}>
+          <Choices agent={agent} info={info} value={choice} onChange={change} />
         </Composer>
         <InfoBar c={{ agent, model: choice.model, branch: copy && known && project !== null ? branch.trim() : null }} info={info} />
       </div>

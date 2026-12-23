@@ -201,7 +201,7 @@ export type Recap = { id: number; period: string; content: string; at: string };
 export type Upload = { name: string; mime: string; data: string };
 
 export type AgentId = "claude" | "codex" | "antigravity";
-export type ChatMode = "ask" | "edits" | "auto" | "plan";
+export type ChatMode = "ask" | "edits" | "auto" | "bypass" | "plan";
 
 /** A conversation with a coding agent, run by the app. */
 export type Conversation = {
@@ -227,11 +227,15 @@ export type Conversation = {
   updated_at: string;
 };
 export type ToolData = { tool: string; act: string; title: string; status: "running" | "done" | "failed"; output?: string; exit?: number; diffs?: { path: string; diff: string }[] };
-export type EntryData = Partial<ToolData> & { text?: string; code?: string; files?: { name: string; mime: string; path: string }[] };
-export type Entry = { key: string; kind: "user" | "text" | "thinking" | "tool" | "notice" | "error"; data: EntryData; at: string };
+export type EntryData = Partial<ToolData> & { text?: string; code?: string; files?: { name: string; mime: string; path: string }[] } & Partial<TurnData>;
+/** What a turn used, and the whole conversation since its beginning, as far as the agent tells. */
+export type TurnData = { ms: number; tokens: number; input: number; cached: number; output: number; cost: number | null; total: { tokens: number; cost: number | null } };
+/** Something to type after a "/". */
+export type AgentCommand = { name: string; description: string; hint: string };
+export type Entry = { key: string; kind: "user" | "text" | "thinking" | "tool" | "notice" | "error" | "turn"; data: EntryData; at: string };
 export type Question = { id?: string; question: string; header?: string; multiSelect?: boolean; options?: { label: string; description?: string }[] | null };
 export type Ask = { id: string; kind: "permission" | "question" | "plan"; act: "edit" | "command" | "other"; tool: string; detail: string; paths: string[]; questions: Question[] | null };
-export type ConversationData = { conversation: Conversation; entries: Entry[]; asks: Ask[] };
+export type ConversationData = { conversation: Conversation; entries: Entry[]; asks: Ask[]; worked_ms: number };
 export type Limit = { minutes: number | null; used: number; resets_at: number | null; name?: string | null };
 export type AgentInfo = { agent: AgentId; models: { value: string; name: string; efforts: string[] | null; id?: string; default?: boolean; effort?: string | null }[]; defaults: { model?: string | null; effort?: string | null } | null; limits: Limit[]; limits_at: string | null; error: string | null; checked_at: string | null };
 
@@ -329,6 +333,7 @@ export const api = {
   deleteConversation: (id: number) => invoke<void>("delete_conversation", { id }),
   viewConversations: (ids: number[]) => invoke<void>("view_conversations", { ids }),
   adoptSession: (id: string) => invoke<number>("adopt_session", { id }),
+  agentCommands: (cwd: string) => invoke<AgentCommand[]>("agent_commands", { cwd }),
   agentsInfo: () => invoke<AgentInfo[]>("agents_info"),
   refreshAgents: () => invoke<void>("refresh_agents"),
   listWorkspaces: (project: number) => invoke<Workspace[]>("list_workspaces", { project }),

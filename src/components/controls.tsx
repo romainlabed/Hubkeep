@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import { useT } from "../lib/i18n";
 import { Modal } from "./ui";
 
-export type Option<T> = { value: T; label: ReactNode };
+export type Option<T> = { value: T; label: ReactNode; hint?: string }; // hint: a line under the label, in the list only
 
 /** Floating panel under its anchor, in a portal so modals and scroll areas never clip it. */
 export function Popover({ anchor, onClose, children, width }: { anchor: HTMLElement; onClose: () => void; children: ReactNode; width?: number }) {
@@ -34,7 +34,7 @@ export function Popover({ anchor, onClose, children, width }: { anchor: HTMLElem
     };
   }, [anchor, onClose]);
   return createPortal(
-    <div ref={ref} className="popover" style={pos ? { top: pos.top, left: pos.left, minWidth: pos.width } : { visibility: "hidden", top: 0, left: 0 }}>
+    <div ref={ref} className="popover" style={pos ? { top: pos.top, left: pos.left, minWidth: pos.width } : { opacity: 0, top: 0, left: 0 } /* not visibility: what is inside takes the focus before it is placed */}>
       {children}
     </div>,
     document.body,
@@ -133,7 +133,7 @@ export function Select<T extends string | number | null>({ value, options, onCha
                 onMouseEnter={() => setActive(i)}
                 onClick={() => pick(i)}
               >
-                <span>{o.label}</span>
+                <span>{o.label}{o.hint && <small>{o.hint}</small>}</span>
                 {i === current && <Check size={14} />}
               </div>
             ))}
