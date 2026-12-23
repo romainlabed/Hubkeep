@@ -1541,9 +1541,16 @@ button.heat-cell { cursor: pointer; }
 .quick-chat .modal-body { flex: 1; padding: 0; gap: 0; }
 
 /* the widget: only its content shows, over the taskbar */
-body:has(.widget) { background: none; }
+body:has(.widget, .widget-agents) { background: none; }
 .widget { position: fixed; top: 0; right: 0; display: flex; align-items: center; width: max-content; height: 40px; --bar-bg: #202020; }
 [data-theme="light"] .widget { --bar-bg: #eee; }
 .widget .tb-quotas { flex-wrap: nowrap; }
 .widget-grip { display: grid; place-items: center; width: 16px; height: 30px; color: var(--text-3); cursor: move; opacity: 0; transition: opacity 0.15s; }
 .widget:hover .widget-grip { opacity: 1; }
+.widget-agents { height: 100%; display: flex; flex-direction: column; padding: 10px; }
+.widget-agents.above { justify-content: flex-end; }
+.widget-agents .popover { position: static; box-shadow: 0 3px 10px rgb(0 0 0 / 0.3); }
+.widget-agents .agents-panel { max-height: calc(100vh - 34px); }
+body:has(.widget-agents) .modal-backdrop { padding: 10px; background: none; backdrop-filter: none; }
+body:has(.widget-agents.above) .modal-backdrop { place-items: end center; }
+body:has(.widget-agents) .modal { max-height: calc(100vh - 20px); }

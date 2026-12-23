@@ -623,6 +623,13 @@ pub fn widget_open(state: State<Shared>, page: Value) -> R<()> {
     state.app.emit_to("main", "hub://go", page).map_err(e)
 }
 
+/// The list of agents over the widget: opens it, or closes it.
+#[tauri::command]
+pub async fn widget_agents(state: State<'_, Shared>) -> R<()> {
+    let app = state.app.clone();
+    tokio::task::spawn_blocking(move || widget::agents(&app)).await.map_err(e)?.map_err(e)
+}
+
 #[tauri::command]
 pub fn taskbar_light() -> bool {
     widget::taskbar_light()

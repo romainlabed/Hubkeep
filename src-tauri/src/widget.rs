@@ -5,18 +5,20 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MONITOR_DEFAULTTOPRIMARY};
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, GetGUIThreadInfo, GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible, SetWindowLongPtrW, SetWindowPos, GUITHREADINFO,
+    FindWindowExW, GetForegroundWindow, GetGUIThreadInfo, GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, GUITHREADINFO,
     GWL_EXSTYLE, GW_HWNDPREV, HWND_TOPMOST, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 
-pub const LABEL: &str = "widget";
+const LABEL: &str = "widget";
+const AGENTS: &str = "widget-agents"; // the list of agents, there only while it is open
+const AGENTS_SIZE: (f64, f64) = (494.0, 700.0); // CSS pixels; the page leaves empty what it does not need
 const GAP: i32 = 8; // between the widget and the notification area
 
 /// Where the user dropped it, in pixels of the screen. The right edge stays put when the width changes.
@@ -35,6 +37,8 @@ struct Place {
 // both are only used on the main thread, except when the window is created
 static PLACE: Mutex<Place> = Mutex::new(Place { anchor: None, size: (0.0, 0.0), light: false });
 static DRAGGED: AtomicBool = AtomicBool::new(false);
+static LISTED: AtomicBool = AtomicBool::new(false); // the list of agents has had the focus: it closes when it loses it
+static CLOSED: Mutex<Option<Instant>> = Mutex::new(None); // when it did
 
 fn file(state: &Shared) -> PathBuf {
     state.data_dir.join("widget.json") // not in the settings: their page saves them all from its own copy
@@ -53,6 +57,9 @@ pub fn sync(state: &Shared) {
                 }
             }
             (Some(w), false) => {
+                if let Some(list) = state.app.get_webview_window(AGENTS) {
+                    let _ = list.destroy();
+                }
                 let _ = w.destroy();
                 while state.app.get_webview_window(LABEL).is_some() {
                     std::thread::sleep(Duration::from_millis(20)); // its name must be free before it can come back
@@ -79,12 +86,7 @@ fn create(state: &Shared) -> anyhow::Result<()> {
         .build()?
         .hwnd()?;
     let id = me.0 as usize;
-    // a tool window has no button in the taskbar and is not in Alt+Tab
-    // SAFETY: the window was just made and is ours
-    unsafe {
-        let style = GetWindowLongPtrW(HWND(me.0), GWL_EXSTYLE) as u32;
-        SetWindowLongPtrW(HWND(me.0), GWL_EXSTYLE, (style & !WS_EX_APPWINDOW.0 | WS_EX_TOOLWINDOW.0) as isize);
-    }
+    unlist(HWND(me.0));
     let app = state.app.clone();
     std::thread::spawn(move || {
         while app.get_webview_window(LABEL).and_then(|w| w.hwnd().ok()).is_some_and(|h| h.0 as usize == id) {
@@ -96,7 +98,72 @@ fn create(state: &Shared) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// No button in the taskbar and no place in Alt+Tab: that of a tool window.
+fn unlist(h: HWND) {
+    // SAFETY: called on a window we just made
+    unsafe {
+        let style = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
+        SetWindowLongPtrW(h, GWL_EXSTYLE, (style & !WS_EX_APPWINDOW.0 | WS_EX_TOOLWINDOW.0) as isize);
+    }
+}
+
+/// Open the list of agents next to the widget, or close it. Not on the main thread: creating a window there would deadlock.
+pub fn agents(app: &AppHandle) -> anyhow::Result<()> {
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap();
+    if let Some(list) = app.get_webview_window(AGENTS) {
+        return Ok(list.destroy()?);
+    }
+    if CLOSED.lock().unwrap().is_some_and(|t| t.elapsed() < Duration::from_millis(400)) {
+        return Ok(()); // pressing the widget took the focus from the list: this click was to close it
+    }
+    let Some(widget) = app.get_webview_window(LABEL) else { return Ok(()) };
+    LISTED.store(false, Ordering::SeqCst);
+    let (me, scale) = (HWND(widget.hwnd()?.0), widget.scale_factor()?);
+    let size = ((AGENTS_SIZE.0 * scale) as i32, (AGENTS_SIZE.1 * scale) as i32);
+    let (r, above) = beside(rect(me), size, area(unsafe { MonitorFromWindow(me, MONITOR_DEFAULTTONEAREST) }));
+    let list = WebviewWindowBuilder::new(app, AGENTS, WebviewUrl::App(format!("index.html#{AGENTS}{}", if above { "-above" } else { "" }).into()))
+        .title("Hubkeep")
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .always_on_top(true)
+        .resizable(false)
+        .visible(false)
+        .build()?;
+    let h = HWND(list.hwnd()?.0);
+    unlist(h);
+    // SAFETY: the window was just made and is ours. Not Tauri's `show`: it would put it back in the taskbar
+    unsafe {
+        // placed twice: Windows resizes it when it lands on a screen with another scale
+        for show in [SWP_NOACTIVATE, SWP_SHOWWINDOW] {
+            SetWindowPos(h, Some(HWND_TOPMOST), r.left, r.top, r.right - r.left, r.bottom - r.top, show)?;
+        }
+        let _ = SetForegroundWindow(h);
+    }
+    Ok(())
+}
+
+/// Where the list goes, and whether that is above the widget: on the side with the most room, cut to it, its right edge on the widget's.
+fn beside(widget: RECT, (w, h): (i32, i32), screen: RECT) -> (RECT, bool) {
+    let above = widget.top - screen.top >= screen.bottom - widget.bottom;
+    let (x, _) = spot(Anchor { right: widget.right, middle: 0 }, (w, h), screen);
+    let (top, bottom) = if above { ((widget.top - h).max(screen.top), widget.top) } else { (widget.bottom, (widget.bottom + h).min(screen.bottom)) };
+    (RECT { left: x, top, right: x + w, bottom }, above)
+}
+
 pub fn on_event(window: &tauri::Window, event: &WindowEvent) {
+    if window.label() == AGENTS {
+        // a click elsewhere, in any app; the focus also goes from the window to its page, which is no reason to close
+        let front = window.hwnd().is_ok_and(|h| h.0 == unsafe { GetForegroundWindow() }.0);
+        if matches!(event, WindowEvent::Focused(_)) && !front && LISTED.load(Ordering::SeqCst) {
+            *CLOSED.lock().unwrap() = Some(Instant::now());
+            let _ = window.destroy();
+        } else if front {
+            LISTED.store(true, Ordering::SeqCst);
+        }
+        return;
+    }
     match event {
         WindowEvent::CloseRequested { api, .. } => api.prevent_close(), // the settings turn it off
         WindowEvent::Moved(_) if window.hwnd().is_ok_and(|h| in_hand(HWND(h.0))) => DRAGGED.store(true, Ordering::SeqCst),
@@ -231,6 +298,14 @@ mod tests {
         assert_eq!(spot(a, (300, 40), SCREEN), (2700, 1036));
         assert_eq!(spot(Anchor { right: 9000, middle: 1200 }, (200, 40), SCREEN), (3640, 1040), "a hidden taskbar is below the screen");
         assert_eq!(spot(Anchor { right: 1930, middle: 0 }, (200, 40), SCREEN), (1920, 0));
+    }
+
+    #[test]
+    fn the_list_opens_where_there_is_room() {
+        let r = |left, top, right, bottom| RECT { left, top, right, bottom };
+        assert_eq!(beside(r(3300, 1036, 3600, 1076), (494, 700), SCREEN), (r(3106, 336, 3600, 1036), true));
+        assert_eq!(beside(r(1930, 0, 2230, 40), (494, 700), SCREEN), (r(1920, 40, 2414, 740), false), "taskbar at the top, against the left edge");
+        assert_eq!(beside(r(3000, 600, 3300, 640), (494, 700), SCREEN), (r(2806, 0, 3300, 600), true), "cut to the room there is");
     }
 
     #[test]

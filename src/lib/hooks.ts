@@ -57,6 +57,18 @@ export function useAction() {
   return { busy, error, run, setError };
 }
 
+/** The theme of the app: the one chosen, or that of Windows. */
+export function useAppTheme(settings: Settings | null): "light" | "dark" {
+  const mq = window.matchMedia("(prefers-color-scheme: dark)");
+  const [dark, setDark] = useState(mq.matches);
+  useEffect(() => {
+    const f = (e: MediaQueryListEvent) => setDark(e.matches);
+    mq.addEventListener("change", f);
+    return () => mq.removeEventListener("change", f);
+  }, [mq]);
+  return !settings || settings.theme === "system" ? (dark ? "dark" : "light") : settings.theme;
+}
+
 /** Put the theme, the colors, the sizes and the language of the settings on the page. */
 export function useLook(settings: Settings | null, theme: "light" | "dark") {
   useEffect(() => {

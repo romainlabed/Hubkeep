@@ -283,7 +283,7 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if window.label() == widget::LABEL {
+            if window.label() != "main" {
                 return widget::on_event(window, event);
             }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
@@ -355,6 +355,7 @@ pub fn run() {
             commands::quit_app,
             commands::widget_fit,
             commands::widget_open,
+            commands::widget_agents,
             commands::taskbar_light,
             commands::list_workspaces,
             commands::show_workspace,
