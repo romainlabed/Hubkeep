@@ -79,6 +79,7 @@ const D = {
   recaps: ["Recaps", "Récaps"],
   settings: ["Settings", "Paramètres"],
   capture: ["Quick capture", "Capture rapide"],
+  widgetMove: ["Move the widget", "Déplacer le widget"],
   activeAgents: ["Active agents", "Agents actifs"],
   waitingForYou: ["Waiting for you", "Attendent ta réponse"],
   openItems: ["Open items", "Tickets ouverts"],

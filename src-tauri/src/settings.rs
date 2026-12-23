@@ -21,6 +21,9 @@ pub struct Settings {
     pub top_bar: TopBar,
     pub dashboard_bar: TopBar, // the dashboard's quotas: only its quota fields count
     pub dashboard_linked: bool, // it follows top_bar instead
+    pub widget: bool, // quotas and agents in a small window over the taskbar
+    pub widget_bar: TopBar,
+    pub widget_linked: bool, // it follows top_bar instead
     pub chat_bar: ChatBar,
     pub quota_refresh_min: u32, // how often the quotas are read again
     // General
@@ -85,6 +88,9 @@ impl Default for Settings {
             top_bar: TopBar::default(),
             dashboard_bar: TopBar { quota_style: "fill".into(), quota_reset: true, ..TopBar::default() },
             dashboard_linked: false,
+            widget: false,
+            widget_bar: TopBar { quota_style: "fill".into(), quota_reset: true, quota_name: false, ..TopBar::default() },
+            widget_linked: true,
             chat_bar: ChatBar::default(),
             quota_refresh_min: 5,
             close_to_tray: true,
@@ -277,6 +283,7 @@ mod tests {
         // a file from before the title bar settings, or with only some of them
         assert!(s.top_bar.agents && s.top_bar.states.len() == 4);
         assert!(!s.dashboard_linked && s.dashboard_bar.quota_style == "fill" && s.dashboard_bar.quota_agents.len() == 3);
+        assert!(!s.widget && s.widget_linked && s.widget_bar.quota_reset && !s.widget_bar.quota_name && s.widget_bar.agents);
         let some: Settings = serde_json::from_value(serde_json::json!({"top_bar": {"shape": "bar"}})).unwrap();
         assert!(some.top_bar.shape == "bar" && some.top_bar.quota_seconds == 10 && some.top_bar.overlap);
         let some: Settings = serde_json::from_value(serde_json::json!({"chat_bar": {"items": [{"id": "cost", "side": "off"}]}})).unwrap();

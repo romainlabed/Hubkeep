@@ -1,8 +1,8 @@
 //! Tauri commands called by the UI. Errors are returned as strings for display.
-use crate::{agents, assistant, convo, db, health, integration, launcher, pty, runs, servers, settings::Settings, skills, toast, tools, usage, workspace, Shared};
+use crate::{agents, assistant, convo, db, health, integration, launcher, pty, runs, servers, settings::Settings, skills, toast, tools, usage, widget, workspace, Shared};
 use base64::Engine;
 use serde_json::{json, Value};
-use tauri::State;
+use tauri::{Emitter, State};
 
 type R<T> = Result<T, String>;
 
@@ -55,6 +55,9 @@ pub fn save_settings(state: State<Shared>, settings: Settings) -> R<Vec<String>>
     }
     if old.autostart != settings.autostart {
         crate::apply_autostart(&state.app, settings.autostart);
+    }
+    if old.widget != settings.widget {
+        widget::sync(&state);
     }
     if old.port != settings.port {
         warnings.push("restart".into());
@@ -606,6 +609,23 @@ pub fn item_prompt(state: State<Shared>, id: i64) -> R<Value> {
 #[tauri::command]
 pub fn quit_app(state: State<Shared>) {
     state.app.exit(0);
+}
+
+#[tauri::command]
+pub fn widget_fit(state: State<Shared>, width: f64, height: f64) {
+    widget::fit(&state.app, width, height);
+}
+
+/// A click in the widget: Hubkeep comes up on that page.
+#[tauri::command]
+pub fn widget_open(state: State<Shared>, page: Value) -> R<()> {
+    crate::show_main(&state.app);
+    state.app.emit_to("main", "hub://go", page).map_err(e)
+}
+
+#[tauri::command]
+pub fn taskbar_light() -> bool {
+    widget::taskbar_light()
 }
 
 // ---------------------------------------------------------------- workspaces

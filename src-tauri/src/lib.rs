@@ -21,6 +21,7 @@ mod terminal;
 mod toast;
 mod tools;
 mod usage;
+mod widget;
 mod winctl;
 mod workspace;
 
@@ -158,7 +159,8 @@ pub fn apply_shortcuts(app: &AppHandle, s: &Settings) -> Vec<String> {
 /// Quit, after asking when an agent would be stopped in the middle of its work.
 fn ask_quit(app: &AppHandle) {
     let state = app.state::<Shared>();
-    let busy = convo::busy(&state.db.lock().unwrap()) + pty::busy(&state);
+    let chats = convo::busy(&state.db.lock().unwrap()); // on its own: the next one locks the database too
+    let busy = chats + pty::busy(&state);
     if busy == 0 {
         return app.exit(0);
     }
@@ -273,6 +275,7 @@ pub fn run() {
                 eprintln!("shortcut already taken: {k}");
             }
             apply_autostart(&handle, settings.autostart);
+            widget::sync(&state);
             let minimized = settings.start_minimized || std::env::args().any(|a| a == "--minimized");
             if !minimized {
                 show_main(&handle);
@@ -280,6 +283,9 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if window.label() == widget::LABEL {
+                return widget::on_event(window, event);
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 let state = window.state::<Shared>();
                 if state.settings().close_to_tray {
@@ -347,6 +353,9 @@ pub fn run() {
             commands::refresh_agents,
             commands::item_prompt,
             commands::quit_app,
+            commands::widget_fit,
+            commands::widget_open,
+            commands::taskbar_light,
             commands::list_workspaces,
             commands::show_workspace,
             commands::create_workspace,
