@@ -407,6 +407,7 @@ const D = {
   cBusy: ["{a} is working…", "{a} travaille…"],
   cInterrupted: ["Interrupted", "Interrompu"],
   cCut: ["Stopped before the end. Send a message to carry on.", "Arrêté avant la fin. Envoie un message pour continuer."],
+  oReport: ["Agents finished", "Agents terminés"],
   cCompacted: ["The conversation was summarized to free some context", "La conversation a été résumée pour libérer du contexte"],
   cRetry: ["The service does not answer, trying again…", "Le service ne répond pas, nouvel essai…"],
   cSessionLive: ["This session is still open in a terminal: close it there first, two agents on the same session would mix it up.", "Cette session est encore ouverte dans un terminal : ferme-la d'abord, deux agents sur la même session la mélangeraient."],
