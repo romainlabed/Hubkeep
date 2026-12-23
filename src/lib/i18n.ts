@@ -287,6 +287,8 @@ const D = {
   installRestart: ["Install and restart", "Installer et redémarrer"],
   later: ["Later", "Plus tard"],
   confirmDelete: ["Delete for good?", "Supprimer définitivement ?"],
+  confirmRemoveProject: ["Permanently delete “{p}”? Its tickets, conversations and history are erased for good. The folder stays on disk.", "Supprimer définitivement « {p} » ? Ses tickets, ses conversations et son historique seront effacés pour de bon. Le dossier reste sur le disque."],
+  projectMenu: ["Project menu", "Menu du projet"],
   serverError: ["The local server could not start: {e}. Change the port in Settings → Integration.", "Le serveur local n'a pas démarré : {e}. Change le port dans Paramètres → Intégration."],
   all: ["All", "Tous"],
   events: ["Events", "Événements"],

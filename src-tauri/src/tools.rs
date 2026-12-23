@@ -602,6 +602,7 @@ pub fn call(state: &AppState, name: &str, args: &Value) -> anyhow::Result<Vec<Bl
             let path = str_arg(args, "path").ok_or_else(|| anyhow::anyhow!("missing path"))?;
             anyhow::ensure!(path.starts_with('/'), "path must be an absolute WSL path");
             let conn = state.db.lock().unwrap();
+            db::restore_path(&conn, path.trim_end_matches('/'))?;
             let id = db::ensure_project(&conn, path.trim_end_matches('/'), name)?;
             for field in ["repo_url", "lidspace_url", "description"] {
                 if let Some(v) = str_arg(args, field) {

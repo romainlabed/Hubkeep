@@ -151,7 +151,7 @@ function EditProject({ p, onClose, onDeleted }: { p: Project; onClose: () => voi
       onClose={onClose}
       footer={
         <>
-          <button className="btn ghost danger" onClick={async () => (await ask(t("confirmDelete"))) && run(async () => { await api.deleteProject(p.id); onDeleted(); })}>
+          <button className="btn ghost danger" onClick={async () => (await ask(t("confirmRemoveProject", { p: p.name }))) && run(async () => { await api.deleteProject(p.id); onDeleted(); })}>
             <Trash2 size={15} /> {t("delete")}
           </button>
           <div className="grow" />
