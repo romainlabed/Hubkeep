@@ -255,6 +255,12 @@ for (const agent of only === "none" ? [] : only.split(",")) {
     if (chat) {
       const w = await until("the agent's turn", async () => { const w = await invoke("get_conversation", { id: chat }); return !["working"].includes(w.conversation.state) && w; }, 90_000);
       expect(`${agent}: the agent does its task`, w.entries.some((e) => e.data.act === "edit" && e.data.status === "done"), JSON.stringify(w.entries.slice(-2)).slice(0, 500));
+      const told = await until("the report", async () => {
+        const d = await invoke("get_conversation", { id: c });
+        const i = d.entries.findIndex((e) => e.data.auto);
+        return i >= 0 && !["working", "waiting"].includes(d.conversation.state) && d.entries.slice(i + 1).some((e) => e.kind === "text") && d;
+      }, 120_000);
+      expect(`${agent}: is told its agent has finished, once, and reports`, told.entries.filter((e) => e.data.auto).length === 1);
     }
     await invoke("stop_orchestrator", { project: P });
   } catch (e) { expect(`${agent}: ${e}`, false, c ? JSON.stringify((await invoke("get_conversation", { id: c })).entries.slice(-2)).slice(0, 600) : ""); }
