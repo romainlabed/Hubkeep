@@ -51,7 +51,7 @@ Everything stays on your machine: a local SQLite database and a local server on 
 ### A workspace per project
 Open a project on an infinite canvas: agent chats, real terminals, backlog, charts, README and notes, side by side. Drag them, resize them one by one or together, zoom out to see everything. Group them into **scenes** (a dashboard, a review…) and jump from one to the next. Keep several workspaces per project, and save any of them as a template for the next one.
 
-Then ask the **orchestrator** at the bottom: it adds the modules and scenes you describe, on live data, and runs agents for you, each in its own worktree. On the workspace it acts without asking first, so everything it does is in its journal, and one button stops it with all its agents. Unfolded, it is a chat you can resize, with your MCP servers and slash commands.
+Then ask the **orchestrator** at the bottom: it adds the modules and scenes you describe, on live data, and runs agents for you, each in its own worktree. On the workspace it acts without asking first, so everything it does is in its journal, and one button stops it with all its agents. When it has several questions, it puts them in a module: you answer one at a time, and your answers go back to it as a message. Unfolded, it is a chat you can resize, with your MCP servers and slash commands.
 
 </td>
 <td width="50%"><img src="docs/media/workspace.gif" alt="A project's workspace: moving a module, then the orchestrator that built it"></td>

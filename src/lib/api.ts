@@ -292,7 +292,7 @@ export type Integration = {
   version: string;
 };
 
-export type ModuleKind = "chat" | "terminal" | "agents" | "backlog" | "chart" | "info" | "note" | "blocks" | "html" | "scene";
+export type ModuleKind = "chat" | "terminal" | "agents" | "backlog" | "chart" | "info" | "note" | "blocks" | "html" | "scene" | "questions";
 /** Live data of a project, see `query` in workspace.rs. */
 export type Query = { source: string; group_by?: string; metric?: string; filter?: Record<string, unknown>; days?: number; limit?: number };
 export type Row = Record<string, unknown>;
@@ -307,7 +307,10 @@ export type ModuleConfig = {
   order?: number; // scene: its place in the list
   blocks?: Block[]; // blocks
   html?: string; queries?: Record<string, Query>; // html
+  questions?: Question[]; answers?: Replies; sent?: string; // questions
 };
+/** Question -> what was picked and written. */
+export type Replies = Record<string, { picked: string[]; text: string }>;
 export type CanvasModule = { id: number; kind: ModuleKind; title: string; x: number; y: number; w: number; h: number; z: number; config: ModuleConfig };
 export type Workspace = { id: number; name: string; modules: CanvasModule[] };
 export type Template = { id: number; name: string; is_default: number; modules: number };
@@ -382,6 +385,7 @@ export const api = {
   addModule: (workspace: number, module: { kind: ModuleKind; near?: [number, number] } & ModulePatch) => invoke<number>("add_module", { workspace, module }),
   updateModule: (id: number, patch: ModulePatch) => invoke<void>("update_module", { id, patch }),
   deleteModule: (id: number) => invoke<void>("delete_module", { id }),
+  sendAnswers: (module: number, answers: Replies) => invoke<void>("send_answers", { module, answers }),
   queryData: (project: number, query: Query) => invoke<Row[]>("query_data", { project, query }),
   listTemplates: () => invoke<Template[]>("list_templates"),
   saveTemplate: (workspace: number, name: string) => invoke<number>("save_template", { workspace, name }),
