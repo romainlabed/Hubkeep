@@ -1,6 +1,6 @@
 //! Open Windows Terminal on a WSL agent: resume a past session, or start one on a ticket.
 use crate::terminal::{self, short_sid};
-use crate::{db, paths, AppState};
+use crate::{db, paths, servers, AppState};
 use std::os::windows::process::CommandExt;
 use std::process::Command;
 
@@ -10,7 +10,7 @@ pub fn render(template: &str, vars: &[(&str, &str)]) -> String {
     vars.iter().fold(template.to_string(), |acc, (k, v)| acc.replace(&format!("{{{k}}}"), v))
 }
 
-fn run(cmdline: &str) -> anyhow::Result<()> {
+pub fn run(cmdline: &str) -> anyhow::Result<()> {
     // raw_arg: the template is a full command line, cmd must see it unquoted
     Command::new("cmd.exe").raw_arg(format!("/C {cmdline}")).creation_flags(CREATE_NO_WINDOW).spawn()?;
     Ok(())
@@ -53,12 +53,12 @@ pub fn resume(state: &AppState, sid: &str) -> anyhow::Result<&'static str> {
     if crate::pty::show(state, sid) {
         return Ok("focused");
     }
-    let (cwd, branch, project_name, live) = {
+    let (cwd, branch, project_name, live, project) = {
         let conn = state.db.lock().unwrap();
         conn.query_row(
-            "SELECT s.cwd, s.branch, p.name, s.state != 'ended' FROM sessions s JOIN projects p ON p.id = s.project_id WHERE s.id = ?1",
+            "SELECT s.cwd, s.branch, p.name, s.state != 'ended', s.project_id FROM sessions s JOIN projects p ON p.id = s.project_id WHERE s.id = ?1",
             [sid],
-            |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, String>(2)?, r.get::<_, bool>(3)?)),
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, String>(2)?, r.get::<_, bool>(3)?, r.get::<_, i64>(4)?)),
         )?
     };
     let focused = match terminal::live(state) {
@@ -86,7 +86,7 @@ pub fn resume(state: &AppState, sid: &str) -> anyhow::Result<&'static str> {
     ensure_cwd(state, &cwd, branch)?;
     let s = state.settings();
     let title = paths::sanitize(&format!("{project_name} · {}", short_sid(sid)));
-    run(&render(&s.resume_command, &[("distro", &state.distro()), ("cwd", &cwd), ("shell", &s.shell), ("session", sid), ("title", &title)]))?;
+    run(&servers::for_terminal(state, Some(project), render(&s.resume_command, &[("distro", &state.distro()), ("cwd", &cwd), ("shell", &s.shell), ("session", sid), ("title", &title)]))?)?;
     let conn = state.db.lock().unwrap();
     db::log_event(&conn, Some(sid), None, "resumed", "")?;
     Ok("opened")
@@ -124,7 +124,7 @@ pub fn launch_item(state: &AppState, item_id: i64) -> anyhow::Result<()> {
     anyhow::ensure!(paths::safe_for_command(&prompt_file), "unsupported characters in {prompt_file}");
     let s = state.settings();
     let title = paths::sanitize(&format!("{} #{item_id}", item["project_name"].as_str().unwrap_or("")));
-    run(&render(&s.launch_command, &[("distro", &state.distro()), ("cwd", cwd), ("shell", &s.shell), ("prompt_file", &prompt_file), ("title", &title)]))?;
+    run(&servers::for_terminal(state, item["project_id"].as_i64(), render(&s.launch_command, &[("distro", &state.distro()), ("cwd", cwd), ("shell", &s.shell), ("prompt_file", &prompt_file), ("title", &title)]))?)?;
     let conn = state.db.lock().unwrap();
     db::log_event(&conn, None, item["project_id"].as_i64(), "agent_launched", &format!("#{item_id}"))?;
     Ok(())

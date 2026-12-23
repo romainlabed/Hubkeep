@@ -91,6 +91,12 @@ CREATE TABLE IF NOT EXISTS comments (
   body TEXT NOT NULL,
   at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS skill_copies (
+  name TEXT NOT NULL,
+  source TEXT NOT NULL,
+  target TEXT NOT NULL,
+  PRIMARY KEY (name, source, target)
+);
 CREATE TABLE IF NOT EXISTS recaps (
   id INTEGER PRIMARY KEY,
   period TEXT NOT NULL,
@@ -135,7 +141,8 @@ pub fn migrate(conn: &Connection) -> anyhow::Result<()> {
         "ALTER TABLE sessions ADD COLUMN est_min INTEGER", "ALTER TABLE sessions ADD COLUMN est_max INTEGER",
         "ALTER TABLE sessions ADD COLUMN worked_s INTEGER NOT NULL DEFAULT 0", "ALTER TABLE sessions ADD COLUMN state_since INTEGER",
         "ALTER TABLE sessions ADD COLUMN agent TEXT NOT NULL DEFAULT 'claude'", "ALTER TABLE agent_info ADD COLUMN defaults TEXT",
-        "ALTER TABLE conversations ADD COLUMN role TEXT NOT NULL DEFAULT ''", "ALTER TABLE conversations ADD COLUMN parent INTEGER"] {
+        "ALTER TABLE conversations ADD COLUMN role TEXT NOT NULL DEFAULT ''", "ALTER TABLE conversations ADD COLUMN parent INTEGER",
+        "ALTER TABLE projects ADD COLUMN mcp_off TEXT", "ALTER TABLE projects ADD COLUMN grp TEXT", "ALTER TABLE conversations ADD COLUMN mcp TEXT NOT NULL DEFAULT '{}'"] {
         let _ = conn.execute(sql, []);
     }
     // time worked on the current task; a trigger because the state changes in many places

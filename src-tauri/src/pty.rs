@@ -38,13 +38,16 @@ fn b64(bytes: &[u8]) -> String {
 }
 
 /// Command run by the user's shell. Claude Code's session is ours to name: it is resumed after a restart.
-fn script(program: &str, session: &str) -> String {
+fn script(program: &str, session: &str, settings: Option<&str>) -> String {
     match program {
         "shell" => String::new(),
         "codex" => "codex".into(),
         "antigravity" => "agy".into(),
         // a session without any message was not saved: it cannot be resumed, but its id is free
-        _ => format!("if find ~/.claude/projects -maxdepth 2 -name {session}.jsonl 2>/dev/null | grep -q .; then claude --resume {session}; else claude --session-id {session}; fi"),
+        _ => {
+            let with = settings.map(|f| format!(" --settings '{f}'")).unwrap_or_default();
+            format!("if find ~/.claude/projects -maxdepth 2 -name {session}.jsonl 2>/dev/null | grep -q .; then claude{with} --resume {session}; else claude{with} --session-id {session}; fi")
+        }
     }
 }
 
@@ -60,20 +63,21 @@ pub fn open(state: &Shared, module: i64, cols: u16, rows: u16) -> anyhow::Result
         let (a, b) = s.kept.as_slices();
         return Ok(json!({"data": b64(&[a, b].concat()), "end": s.end}));
     }
-    let (cwd, program, session) = {
+    let (cwd, program, session, project) = {
         let conn = state.db.lock().unwrap();
-        let (cwd, config): (String, String) = conn.query_row("SELECT p.path, m.config FROM modules m JOIN workspaces w ON w.id = m.workspace_id JOIN projects p ON p.id = w.project_id WHERE m.id = ?1 AND m.kind = 'terminal'",
-            [module], |r| Ok((r.get(0)?, r.get(1)?))).map_err(|_| anyhow::anyhow!("unknown terminal #{module}"))?;
+        let (cwd, config, project): (String, String, i64) = conn.query_row("SELECT p.path, m.config, p.id FROM modules m JOIN workspaces w ON w.id = m.workspace_id JOIN projects p ON p.id = w.project_id WHERE m.id = ?1 AND m.kind = 'terminal'",
+            [module], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(|_| anyhow::anyhow!("unknown terminal #{module}"))?;
         let config: Value = serde_json::from_str(&config)?;
         let program = config["program"].as_str().unwrap_or("claude").to_string();
         let session = (program == "claude").then(|| config["session"].as_str().filter(|s| paths::safe_session_id(s)).map_or_else(convo::uuid, String::from));
         if let Some(s) = &session {
             crate::workspace::update_module(&conn, module, &json!({"config": {"session": s}}))?;
         }
-        (cwd, program, session)
+        (cwd, program, session, project)
     };
     let shell = state.settings().shell;
-    let script = script(&program, session.as_deref().unwrap_or(""));
+    let settings = if session.is_some() { crate::servers::settings_file(state, Some(project))? } else { None };
+    let script = script(&program, session.as_deref().unwrap_or(""), settings.as_deref());
     let mut c = CommandBuilder::new("wsl.exe");
     c.args(["-d", &state.distro(), "--cd", &cwd, "-e", &shell]);
     if script.is_empty() { c.arg("-li") } else { c.args(["-lic", &script]) };
@@ -198,8 +202,8 @@ pub fn show(state: &AppState, sid: &str) -> bool {
 mod tests {
     #[test]
     fn a_claude_session_is_resumed_or_started() {
-        let s = super::script("claude", "abc-1");
+        let s = super::script("claude", "abc-1", None);
         assert!(s.contains("claude --resume abc-1") && s.contains("claude --session-id abc-1"));
-        assert_eq!(super::script("shell", ""), "");
+        assert_eq!(super::script("shell", "", None), "");
     }
 }

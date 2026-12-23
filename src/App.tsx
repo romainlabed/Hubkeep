@@ -19,6 +19,7 @@ import { isCanvas, ProjectDetail } from "./pages/ProjectDetail";
 import { Projects } from "./pages/Projects";
 import { SettingsPage } from "./pages/Settings";
 import { StatsPage } from "./pages/Stats";
+import { ToolsPage } from "./pages/Tools";
 
 function useSystemDark() {
   const mq = window.matchMedia("(prefers-color-scheme: dark)");
@@ -114,6 +115,7 @@ export default function App() {
             {page.name === "project" && page.projectId && <ProjectDetail id={page.projectId} page={page} go={go} settings={settings} />}
             {page.name === "inbox" && <InboxPage go={go} />}
             {page.name === "assistant" && <AssistantPage settings={settings} onChange={setSettings} go={go} />}
+            {page.name === "tools" && <ToolsPage settings={settings} />}
             {page.name === "recaps" && <RecapsPage />}
             {page.name === "chat" && <ChatPage page={page} go={go} settings={settings} />}
           </main>

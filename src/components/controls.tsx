@@ -331,21 +331,22 @@ export function Slider({ value, onChange, min, max, step = 1, def, unit, label, 
 }
 
 // one toast at a time, shown bottom-right: enough for "copied" style confirmations
-let pushToast: ((msg: string, bad: boolean) => void) | null = null;
-export const toast = (msg: string, bad = false) => pushToast?.(msg, bad);
+type ToastAction = { label: string; run: () => void };
+let pushToast: ((msg: string, bad: boolean, action?: ToastAction) => void) | null = null;
+export const toast = (msg: string, bad = false, action?: ToastAction) => pushToast?.(msg, bad, action);
 
 export function Toaster() {
-  const [msg, setMsg] = useState<{ text: string; bad: boolean; id: number } | null>(null);
+  const [msg, setMsg] = useState<{ text: string; bad: boolean; id: number; action?: ToastAction } | null>(null);
   useEffect(() => {
     let timer: number | undefined;
-    pushToast = (text, bad) => {
-      setMsg({ text, bad, id: Date.now() });
+    pushToast = (text, bad, action) => {
+      setMsg({ text, bad, id: Date.now(), action });
       clearTimeout(timer);
-      timer = window.setTimeout(() => setMsg(null), bad ? 6000 : 2500);
+      timer = window.setTimeout(() => setMsg(null), bad || action ? 6000 : 2500);
     };
     return () => { pushToast = null; clearTimeout(timer); };
   }, []);
-  return msg ? createPortal(<div key={msg.id} className={`toast ${msg.bad ? "bad" : ""}`} role="status">{msg.bad ? <AlertCircle size={15} /> : <Check size={15} />} {msg.text}</div>, document.body) : null;
+  return msg ? createPortal(<div key={msg.id} className={`toast ${msg.bad ? "bad" : ""}`} role="status">{msg.bad ? <AlertCircle size={15} /> : <Check size={15} />} {msg.text}{msg.action && <button onClick={() => { setMsg(null); msg.action!.run(); }}>{msg.action.label}</button>}</div>, document.body) : null;
 }
 
 // a yes or no question in the app's own style, instead of the browser's confirm()
