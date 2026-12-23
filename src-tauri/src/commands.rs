@@ -141,6 +141,7 @@ pub fn create_project(state: State<Shared>, name: String, path: String) -> R<i64
         return Err("path must be an absolute WSL path (e.g. /home/me/Project or /mnt/e/Project)".into());
     }
     let conn = state.db.lock().unwrap();
+    db::restore_path(&conn, &path).map_err(e)?;
     let id = db::ensure_project(&conn, &path, name.trim()).map_err(e)?;
     drop(conn);
     state.emit_changed();
@@ -170,12 +171,16 @@ pub fn update_project(state: State<Shared>, id: i64, patch: Value) -> R<()> {
 
 #[tauri::command]
 pub fn delete_project(state: State<Shared>, id: i64) -> R<()> {
+    let conversations = db::query(&state.db.lock().unwrap(), "SELECT id FROM conversations WHERE project_id = ?1", &[&id]).map_err(e)?;
+    // stops their agents and removes their files; it takes the database lock itself
+    for c in conversations {
+        convo::delete(&state, c["id"].as_i64().unwrap_or(0)).map_err(e)?;
+    }
     let files = {
         let conn = state.db.lock().unwrap();
         let files = db::query(&conn, "SELECT a.path FROM attachments a JOIN items i ON i.id = a.item_id WHERE i.project_id = ?1
             UNION ALL SELECT logo_path FROM projects WHERE id = ?1 AND logo_path IS NOT NULL", &[&id]).map_err(e)?;
-        conn.execute("DELETE FROM events WHERE project_id = ?1", [id]).map_err(e)?;
-        conn.execute("DELETE FROM projects WHERE id = ?1", [id]).map_err(e)?;
+        db::remove_project(&conn, id).map_err(e)?;
         files
     };
     for f in files {

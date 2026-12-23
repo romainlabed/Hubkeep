@@ -1,5 +1,6 @@
-import { AlertTriangle, Bot, CircleDot, Download, FolderPlus, GitCommit, GitPullRequest, Inbox, ListTodo, Moon, RefreshCw } from "lucide-react";
+import { AlertTriangle, Bot, CircleDot, Download, FolderPlus, GitCommit, GitPullRequest, Inbox, ListTodo, Moon, MoreHorizontal, RefreshCw, Trash2 } from "lucide-react";
 import { useState } from "react";
+import { ask, Popover } from "../components/controls";
 import type { Page } from "../components/Shell";
 import { Empty, ErrorLine, Modal, ProjectLogo, projectHue, Spinner } from "../components/ui";
 import { api, type Project } from "../lib/api";
@@ -34,6 +35,11 @@ export function Projects({ go, dormantDays }: { go: (p: Page) => void; dormantDa
   const [creating, setCreating] = useState(false);
   const action = useAction();
   const [info, setInfo] = useState<string | null>(null);
+  const [menu, setMenu] = useState<{ p: Project; anchor: HTMLElement } | null>(null);
+  const remove = async (p: Project) => {
+    setMenu(null);
+    if (await ask(t("confirmRemoveProject", { p: p.name }))) await action.run(() => api.deleteProject(p.id));
+  };
 
   const list = (data ?? []).filter((p) => (status === "all" || p.status === status) && (p.name + p.path).toLowerCase().includes(q.toLowerCase()));
 
@@ -68,7 +74,8 @@ export function Projects({ go, dormantDays }: { go: (p: Page) => void; dormantDa
       ) : (
         <div className="project-grid">
           {list.map((p) => (
-            <button key={p.id} className="project-card" style={{ "--h": projectHue(p.name, p.color) } as React.CSSProperties} onClick={() => go({ name: "project", projectId: p.id })}>
+            <div key={p.id} className="project-slot">
+            <button className="project-card" style={{ "--h": projectHue(p.name, p.color) } as React.CSSProperties} onClick={() => go({ name: "project", projectId: p.id })}>
               <div className="pc-head">
                 <ProjectLogo name={p.name} project={p} />
                 <div className="pc-title">
@@ -87,8 +94,18 @@ export function Projects({ go, dormantDays }: { go: (p: Page) => void; dormantDa
               </div>
               <HealthLine p={p} dormantDays={dormantDays} />
             </button>
+            <button className="icon-btn card-more" aria-label={`${t("projectMenu")} · ${p.name}`} aria-haspopup="menu" aria-expanded={menu?.p.id === p.id}
+              onClick={(e) => setMenu(menu?.p.id === p.id ? null : { p, anchor: e.currentTarget })}><MoreHorizontal size={16} /></button>
+            </div>
           ))}
         </div>
+      )}
+      {menu && (
+        <Popover anchor={menu.anchor} width={170} onClose={() => setMenu(null)}>
+          <div role="menu" onKeyDown={(e) => { if (e.key === "Escape") { menu.anchor.focus(); setMenu(null); } }}>
+            <button role="menuitem" autoFocus className="menu-item danger" onClick={() => remove(menu.p)}><Trash2 size={14} /> {t("delete")}</button>
+          </div>
+        </Popover>
       )}
       {creating && <NewProject onClose={() => setCreating(false)} onCreated={(id) => go({ name: "project", projectId: id })} />}
     </div>
