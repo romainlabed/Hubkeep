@@ -97,6 +97,8 @@ export type Project = {
   health: Health | null;
   color: string | null;
   logo_path: string | null;
+  grp: string | null; // group in the tools grid; null: from its folder
+  mcp_off: string | null; // JSON: names of the MCP servers off in it
   open_items: number;
   inbox: number;
   active_sessions: number;
@@ -217,6 +219,7 @@ export type Conversation = {
   model: string; // "" = the agent's default
   effort: string;
   mode: ChatMode;
+  mcp: string; // JSON, by name: MCP servers turned on or off here only
   state: "idle" | "working" | "waiting" | "error";
   unread: number;
   role: "" | "orchestrator";
@@ -294,6 +297,25 @@ export type Workspace = { id: number; name: string; modules: CanvasModule[] };
 export type Template = { id: number; name: string; is_default: number; modules: number };
 export type ModulePatch = Partial<Pick<CanvasModule, "title" | "x" | "y" | "w" | "h">> & { front?: boolean; config?: ModuleConfig };
 
+/** A copy of a skill: "wsl", "windows" or a project's id, then the folder it is in there. */
+export type SkillAt = { owner: string; dir: string; name: string };
+export type SkillPlace = { at: SkillAt; hash: string; files: number; agents: AgentId[] };
+export type Skill = { name: string; description: string; drift: boolean; places: SkillPlace[] };
+export type SkillList = { sides: string[]; dirs: string[]; skills: Skill[] };
+
+export type Server = {
+  id: string;
+  name: string;
+  remote: boolean;
+  target: string;
+  secrets: string[]; // names only
+  on: Partial<Record<string, Partial<Record<AgentId, boolean>>>>; // by side; no value = the agent does not have it
+  places: { side: string; agent: AgentId; path: string }[]; // only for one folder
+};
+export type Target = { side: string; agent: AgentId };
+export type ServerList = { sides: { side: string; agents: AgentId[] }[]; servers: Server[]; errors: string[] };
+export type ProjectServer = { name: string; on: boolean; agents: AgentId[]; active: AgentId[] };
+
 export const api = {
   getSettings: () => invoke<Settings>("get_settings"),
   itemComments: (id: number) => invoke<Comment[]>("item_comments", { id }),
@@ -321,11 +343,11 @@ export const api = {
   itemPrompt: (id: number) => invoke<{ prompt: string; project_id: number | null }>("item_prompt", { id }),
   listConversations: () => invoke<Conversation[]>("list_conversations"),
   getConversation: (id: number) => invoke<ConversationData>("get_conversation", { id }),
-  createConversation: (n: { project_id: number | null; agent: AgentId; model: string; effort: string; mode: ChatMode; branch: string | null; text: string; files: Upload[] }) => invoke<number>("create_conversation", { new: n }),
+  createConversation: (n: { project_id: number | null; agent: AgentId; model: string; effort: string; mode: ChatMode; branch: string | null; mcp: Record<string, boolean>; text: string; files: Upload[] }) => invoke<number>("create_conversation", { new: n }),
   sendMessage: (id: number, text: string, files: Upload[]) => invoke<void>("send_message", { id, text, files }),
   answerAsk: (id: number, ask: string, answer: { allow: boolean; always?: boolean; answers?: Record<string, string[]> }) => invoke<boolean>("answer_ask", { id, ask, answer }),
   interruptConversation: (id: number) => invoke<boolean>("interrupt_conversation", { id }),
-  updateConversation: (id: number, patch: { title?: string; archived?: boolean; model?: string; effort?: string; mode?: ChatMode }) => invoke<void>("update_conversation", { id, patch }),
+  updateConversation: (id: number, patch: { title?: string; archived?: boolean; model?: string; effort?: string; mode?: ChatMode; mcp?: Record<string, boolean> }) => invoke<void>("update_conversation", { id, patch }),
   deleteConversation: (id: number) => invoke<void>("delete_conversation", { id }),
   viewConversations: (ids: number[]) => invoke<void>("view_conversations", { ids }),
   adoptSession: (id: string) => invoke<number>("adopt_session", { id }),
@@ -351,6 +373,21 @@ export const api = {
   writeTerminal: (module: number, data: string) => invoke<void>("write_terminal", { module, data }),
   resizeTerminal: (module: number, cols: number, rows: number) => invoke<void>("resize_terminal", { module, cols, rows }),
   closeTerminal: (module: number) => invoke<void>("close_terminal", { module }),
+  listSkills: () => invoke<SkillList>("list_skills"),
+  readSkill: (at: SkillAt) => invoke<{ text: string; files: string[]; path: string }>("read_skill", { at }),
+  saveSkill: (at: SkillAt, before: string, text: string) => invoke<void>("save_skill", { at, before, text }),
+  createSkill: (owner: string, name: string, description: string, body: string) => invoke<void>("create_skill", { owner, name, description, body }),
+  copySkill: (from: SkillAt, to: SkillAt[], overwrite: boolean) => invoke<void>("copy_skill", { from, to, overwrite }),
+  deleteSkill: (places: SkillAt[]) => invoke<void>("delete_skill", { places }),
+  compareSkills: (a: SkillAt, b: SkillAt) => invoke<{ path: string; diff: string }[]>("compare_skills", { a, b }),
+  listServers: () => invoke<ServerList>("list_servers"),
+  /** Those that failed. */
+  switchServer: (id: string, targets: Target[], on: boolean) => invoke<(Target & { error: string })[]>("switch_server", { id, targets, on }),
+  addServer: (n: { name: string; target: string; values: string[]; agents: AgentId[] }) => invoke<void>("add_server", { new: n }),
+  removeServer: (id: string) => invoke<void>("remove_server", { id }),
+  loginServer: (side: string, agent: AgentId, name: string) => invoke<void>("login_server", { side, agent, name }),
+  projectServers: (project: number | null) => invoke<ProjectServer[]>("project_servers", { project }),
+  setProjectServer: (projects: number[], name: string, on: boolean) => invoke<void>("set_project_server", { projects, name, on }),
   quitApp: () => invoke<void>("quit_app"),
   sessionUsage: (id: string) => invoke<SessionUsage | null>("session_usage", { id }),
   deleteSession: (id: string) => invoke<void>("delete_session", { id }),

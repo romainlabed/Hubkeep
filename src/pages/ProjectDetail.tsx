@@ -5,8 +5,10 @@ import { Board, Issues } from "../components/Backlog";
 import { EventsView } from "../components/Events";
 import { RichMarkdown } from "../components/Readme";
 import { ask, Select } from "../components/controls";
+import { ProjectServers } from "../components/Servers";
 import { SessionCard } from "../components/Sessions";
 import type { Page } from "../components/Shell";
+import { Skills } from "../components/Skills";
 import { Empty, ErrorLine, Modal, ProjectLogo, projectHue, Spinner } from "../components/ui";
 import { api, toUploads, type Project, type Settings } from "../lib/api";
 import { timeAgo } from "../lib/format";
@@ -15,7 +17,7 @@ import { useLang, useT, type Key } from "../lib/i18n";
 import { HealthLine } from "./Projects";
 import { WorkspacePage } from "./Workspace";
 
-const TABS = ["canvas", "overview", "backlog", "sessions", "events"] as const;
+const TABS = ["canvas", "overview", "backlog", "sessions", "tools", "events"] as const;
 /** A project opens on its workspace. */
 export const isCanvas = (tab?: string) => !(TABS as readonly string[]).includes(tab ?? "") || tab === "canvas";
 
@@ -130,6 +132,7 @@ export function ProjectDetail({ id, page, go, settings }: { id: number; page: Pa
         (data.sessions.length === 0 ? <Empty>{t("noSessions")}</Empty> : (
           <div className="cards">{data.sessions.map((s) => <SessionCard key={s.id} s={s} full />)}</div>
         ))}
+      {current === "tools" && <><ProjectServers projectId={id} /><Skills projectId={id} /></>}
       {current === "events" && <EventsView projectId={id} />}
       {editing && <EditProject p={p} onClose={() => setEditing(false)} onDeleted={() => go({ name: "projects" })} />}
     </div>
