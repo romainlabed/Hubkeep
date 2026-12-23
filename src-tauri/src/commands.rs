@@ -1,5 +1,5 @@
 //! Tauri commands called by the UI. Errors are returned as strings for display.
-use crate::{agents, assistant, convo, db, health, integration, launcher, pty, runs, settings::Settings, toast, tools, usage, workspace, Shared};
+use crate::{agents, assistant, convo, db, health, integration, launcher, pty, runs, servers, settings::Settings, skills, toast, tools, usage, workspace, Shared};
 use base64::Engine;
 use serde_json::{json, Value};
 use tauri::State;
@@ -150,10 +150,10 @@ pub fn create_project(state: State<Shared>, name: String, path: String) -> R<i64
 #[tauri::command]
 pub fn update_project(state: State<Shared>, id: i64, patch: Value) -> R<()> {
     let conn = state.db.lock().unwrap();
-    for field in ["name", "repo_url", "lidspace_url", "description", "status", "color"] {
+    for field in ["name", "repo_url", "lidspace_url", "description", "status", "color", "grp"] {
         if let Some(v) = patch.get(field) {
-            // an empty color goes back to the color derived from the name
-            let v = v.as_str().map(str::trim).filter(|s| field != "color" || !s.is_empty());
+            // an empty color or group goes back to the one derived from the project
+            let v = v.as_str().map(str::trim).filter(|s| !matches!(field, "color" | "grp") || !s.is_empty());
             if field == "status" && !matches!(v, Some("active" | "paused" | "archived")) {
                 return Err("invalid status".into());
             }
@@ -507,6 +507,8 @@ pub struct NewConversation {
     effort: String,
     mode: String,
     branch: Option<String>,
+    #[serde(default)]
+    mcp: Value,
     text: String,
     files: Vec<Upload>,
 }
@@ -520,7 +522,7 @@ fn uploads(files: Vec<Upload>) -> Vec<convo::Upload> {
 pub async fn create_conversation(state: State<'_, Shared>, new: NewConversation) -> R<i64> {
     let s = state.inner().clone();
     tokio::task::spawn_blocking(move || {
-        let id = convo::create(&s, convo::New { project: new.project_id, agent: new.agent, model: new.model, effort: new.effort, mode: new.mode, branch: new.branch, role: "", parent: None })?;
+        let id = convo::create(&s, convo::New { project: new.project_id, agent: new.agent, model: new.model, effort: new.effort, mode: new.mode, branch: new.branch, mcp: new.mcp, role: "", parent: None })?;
         if let Err(err) = convo::send(&s, id, new.text, uploads(new.files)) {
             let _ = convo::delete(&s, id);
             return Err(err);
@@ -689,7 +691,7 @@ pub fn orchestrator(state: State<Shared>, project: i64) -> R<Value> {
 pub async fn start_orchestrator(state: State<'_, Shared>, project: i64, agent: String, model: String, effort: String, text: String, files: Vec<Upload>) -> R<i64> {
     let s = state.inner().clone();
     tokio::task::spawn_blocking(move || {
-        let id = convo::create(&s, convo::New { project: Some(project), agent, model, effort, mode: "ask".into(), branch: None, role: "orchestrator", parent: None })?;
+        let id = convo::create(&s, convo::New { project: Some(project), agent, model, effort, mode: "ask".into(), branch: None, mcp: Value::Null, role: "orchestrator", parent: None })?;
         if let Err(err) = convo::send(&s, id, text, uploads(files)) {
             let _ = convo::delete(&s, id);
             return Err(err);
@@ -728,4 +730,81 @@ pub fn resize_terminal(state: State<Shared>, module: i64, cols: u16, rows: u16) 
 #[tauri::command]
 pub fn close_terminal(state: State<Shared>, module: i64) {
     pty::close(&state, module);
+}
+
+/// Reading folders of WSL from Windows takes a while: never on the thread that draws the window.
+async fn off_thread<T: Send + 'static>(state: State<'_, Shared>, f: impl FnOnce(&Shared) -> anyhow::Result<T> + Send + 'static) -> R<T> {
+    let s = state.inner().clone();
+    tokio::task::spawn_blocking(move || f(&s)).await.map_err(e)?.map_err(e)
+}
+
+#[tauri::command]
+pub async fn list_skills(state: State<'_, Shared>) -> R<Value> {
+    off_thread(state, |s| skills::list(s)).await
+}
+
+#[tauri::command]
+pub async fn read_skill(state: State<'_, Shared>, at: skills::At) -> R<Value> {
+    off_thread(state, move |s| skills::read(s, &at)).await
+}
+
+#[tauri::command]
+pub async fn save_skill(state: State<'_, Shared>, at: skills::At, before: String, text: String) -> R<()> {
+    off_thread(state, move |s| skills::save(s, &at, &before, &text)).await
+}
+
+#[tauri::command]
+pub async fn create_skill(state: State<'_, Shared>, owner: String, name: String, description: String, body: String) -> R<()> {
+    off_thread(state, move |s| skills::create(s, &owner, &name, &description, &body)).await
+}
+
+#[tauri::command]
+pub async fn copy_skill(state: State<'_, Shared>, from: skills::At, to: Vec<skills::At>, overwrite: bool) -> R<()> {
+    off_thread(state, move |s| skills::copy(s, &from, &to, overwrite)).await
+}
+
+#[tauri::command]
+pub async fn delete_skill(state: State<'_, Shared>, places: Vec<skills::At>) -> R<()> {
+    off_thread(state, move |s| skills::delete(s, &places)).await
+}
+
+#[tauri::command]
+pub async fn compare_skills(state: State<'_, Shared>, a: skills::At, b: skills::At) -> R<Vec<Value>> {
+    off_thread(state, move |s| skills::compare(s, &a, &b)).await
+}
+
+#[tauri::command]
+pub async fn list_servers(state: State<'_, Shared>) -> R<Value> {
+    off_thread(state, |s| Ok(servers::list(s))).await
+}
+
+#[tauri::command]
+pub async fn switch_server(state: State<'_, Shared>, id: String, targets: Vec<servers::Target>, on: bool) -> R<Vec<Value>> {
+    off_thread(state, move |s| servers::switch(s, &id, &targets, on)).await
+}
+
+#[tauri::command]
+pub async fn add_server(state: State<'_, Shared>, new: servers::New) -> R<()> {
+    off_thread(state, move |s| servers::add(s, &new)).await
+}
+
+#[tauri::command]
+pub async fn remove_server(state: State<'_, Shared>, id: String) -> R<()> {
+    off_thread(state, move |s| servers::remove(s, &id)).await
+}
+
+#[tauri::command]
+pub fn login_server(state: State<Shared>, side: String, agent: String, name: String) -> R<()> {
+    servers::login(&state, &side, &agent, &name).map_err(e)
+}
+
+/// `project`: null for a conversation without one.
+#[tauri::command]
+pub async fn project_servers(state: State<'_, Shared>, project: Option<i64>) -> R<Vec<Value>> {
+    off_thread(state, move |s| servers::for_project(s, project)).await
+}
+
+#[tauri::command]
+pub async fn set_project_server(state: State<'_, Shared>, projects: Vec<i64>, name: String, on: bool) -> R<()> {
+    off_thread(state, move |s| servers::set_project(s, &projects, &name, on)).await
 }

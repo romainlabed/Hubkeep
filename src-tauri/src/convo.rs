@@ -1,7 +1,7 @@
 //! Conversations with coding agents inside the app: one hidden process per conversation in use, what it says
 //! kept in the database, and what it may do without asking.
 use crate::agents::{self, Answer, Ask, File, Out, Proto, Start};
-use crate::{db, hooks, launcher, paths, terminal, toast::Toast, AppState, Shared};
+use crate::{db, hooks, launcher, paths, servers, terminal, toast::Toast, AppState, Shared};
 use rusqlite::Connection;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -319,6 +319,7 @@ pub struct New {
     pub branch: Option<String>, // work in a new worktree on this branch
     pub role: &'static str,     // "orchestrator", or empty
     pub parent: Option<i64>,    // the orchestrator that started it
+    pub mcp: Value, // MCP servers turned on or off here only, by name
 }
 
 fn check_mode(agent: &str, mode: &str) -> anyhow::Result<()> {
@@ -377,8 +378,8 @@ pub fn create(state: &AppState, n: New) -> anyhow::Result<i64> {
     let branch = hooks::git_branch(&state.win_path(&cwd), &state.distro());
     let conn = state.db.lock().unwrap();
     conn.execute(
-        "INSERT INTO conversations (project_id, agent, title, cwd, branch, model, effort, mode, created_at, updated_at, role, parent) VALUES (?1,?2,'…',?3,?4,?5,?6,?7,?8,?8,?9,?10)",
-        (n.project, &n.agent, &cwd, &branch, &n.model, &n.effort, &n.mode, db::now(), n.role, n.parent),
+        "INSERT INTO conversations (project_id, agent, title, cwd, branch, model, effort, mode, created_at, updated_at, role, parent, mcp) VALUES (?1,?2,'…',?3,?4,?5,?6,?7,?8,?8,?9,?10,?11)",
+        (n.project, &n.agent, &cwd, &branch, &n.model, &n.effort, &n.mode, db::now(), n.role, n.parent, if n.mcp.is_object() { n.mcp.to_string() } else { "{}".into() }),
     )?;
     Ok(conn.last_insert_rowid())
 }
@@ -487,6 +488,9 @@ pub fn update(state: &AppState, id: i64, patch: &Value) -> anyhow::Result<()> {
                 if k == "mode" { check_mode(&agent, v)? } else { check_word(v)? }
                 restart |= conn.execute(&format!("UPDATE conversations SET {k} = ?1 WHERE id = ?2 AND {k} != ?1"), (v, id))? > 0;
             }
+        }
+        if patch["mcp"].is_object() {
+            restart |= conn.execute("UPDATE conversations SET mcp = ?1 WHERE id = ?2 AND mcp != ?1", (patch["mcp"].to_string(), id))? > 0;
         }
         restart
     };
@@ -779,14 +783,16 @@ async fn session(state: &Shared, id: i64, rx: &mut UnboundedReceiver<Cmd>, queue
     }
     let st = state.clone();
     let (branch, sid) = (c["branch"].as_str().map(String::from), start.session.clone());
-    let path = tokio::task::spawn_blocking(move || -> anyhow::Result<String> {
+    let (project, mcp, ai) = (c["project_id"].as_i64(), s("mcp"), agent.clone());
+    let (path, mcp_off) = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
         launcher::ensure_cwd(&st, &cwd, branch)?;
         // two processes on the same conversation would mix it up
         let elsewhere = resume && terminal::live(&st).unwrap_or_default().iter().any(|l| l.session_id == sid);
         anyhow::ensure!(!elsewhere, "session_live");
-        user_path(&st)
+        Ok((user_path(&st)?, servers::off_for(&st, &ai, project, &mcp)?))
     })
     .await??;
+    start.mcp_off = mcp_off;
     if agent == "claude" && !resume {
         start.session = uuid();
         state.db.lock().unwrap().execute("UPDATE conversations SET session = ?1 WHERE id = ?2", (&start.session, id))?;

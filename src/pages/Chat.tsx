@@ -5,6 +5,7 @@ import { useFileDrop } from "../components/Capture";
 import { Select, toast } from "../components/controls";
 import { RichMarkdown } from "../components/Readme";
 import type { Page } from "../components/Shell";
+import { McpPicker, type McpChoice } from "../components/Servers";
 import { Empty, ErrorLine, ProjectLogo, Spinner } from "../components/ui";
 import { api, toUploads, type AgentCommand, type AgentId, type AgentInfo, type Ask, type ChatMode, type Conversation, type ConversationData, type Entry, type Settings, type Upload } from "../lib/api";
 import { AGENT_IDS, AgentLogo, AgentMark, AGENTS, defaultsOf, LimitPill, problemKind, refreshAgents, useAgents, UsePill } from "../lib/agents";
@@ -149,6 +150,7 @@ export function ConversationView({ id, agents, go, embedded, onInfo, onReset }: 
         onSend={async (text, files) => { stick.current = true; await api.sendMessage(id, text, files); }}
         placeholder={busy ? t("cQueue", { a: name }) : t("cPlaceholder", { a: name })}>
         <Choices agent={c.agent} info={agents[c.agent]} value={choice} onChange={patch} />
+        {c.role !== "orchestrator" && <McpPicker agent={c.agent} project={c.project_id} value={JSON.parse(c.mcp)} onChange={(mcp) => patch({ mcp })} />}
       </Composer>
       <InfoBar c={c} info={agents[c.agent]} entries={entries} />
     </div>
@@ -539,6 +541,7 @@ export function NewConversation({ page, go, agents, settings, embedded }: { page
   const [mode, setMode] = useState<ChatMode>(settings.chat_mode);
   const [copy, setCopy] = useState(false);
   const [branch, setBranch] = useState("");
+  const [mcp, setMcp] = useState<McpChoice>({});
   const [checking, setChecking] = useState(false);
   const info = agents[agent];
   const choice: Choice & { mode: ChatMode } = { model: "", effort: "", ...models[agent], mode: mode === "plan" && agent === "codex" ? "edits" : mode };
@@ -560,7 +563,7 @@ export function NewConversation({ page, go, agents, settings, embedded }: { page
 
   const send = async (text: string, files: Upload[]) => {
     const p = known ? project : null;
-    const id = await api.createConversation({ project_id: p, agent, ...choice, branch: copy && p !== null ? branch.trim() : null, text, files });
+    const id = await api.createConversation({ project_id: p, agent, ...choice, branch: copy && p !== null ? branch.trim() : null, mcp, text, files });
     localStorage.setItem(LAST_KEY, JSON.stringify({ agent, project: p, models } satisfies Last));
     drafts.delete(draftKey);
     go({ name: "chat", chatId: id });
@@ -583,7 +586,7 @@ export function NewConversation({ page, go, agents, settings, embedded }: { page
         </div>
         {info?.error && <div className="notice danger new-problem"><Problem agent={agent} error={info.error} /><button className="btn small" disabled={checking} onClick={check}>{checking ? <Spinner /> : <RefreshCw size={13} />} {t("cRecheck")}</button></div>}
         <div className="new-where">
-          {!embedded && <Select<number | null> label={t("project")} value={known ? project : null} onChange={setProject}
+          {!embedded && <Select<number | null> label={t("project")} value={known ? project : null} onChange={(p) => { setProject(p); setMcp({}); }}
             options={[{ value: null, label: <span className="row gap"><Bot size={16} /> {t("cNoProject")}</span> }, ...list.map((p) => ({ value: p.id, label: <span className="row gap"><ProjectLogo name={p.name} size={18} project={p} /> {p.name}</span> }))]} />}
           {known && project !== null && (
             <div className="segmented" role="group" aria-label={t("cFolder")}>
@@ -595,6 +598,7 @@ export function NewConversation({ page, go, agents, settings, embedded }: { page
         </div>
         <Composer draftKey={draftKey} slash={slashOf(t, agent, info, commands, choice, change)} quiet={!!embedded} initial={page.draft} agent={agent} placeholder={t("cPlaceholder", { a: AGENTS[agent].name })} disabled={copy && project !== null && !branch.trim()} onSend={send}>
           <Choices agent={agent} info={info} value={choice} onChange={change} />
+          <McpPicker agent={agent} project={known ? project : null} value={mcp} onChange={setMcp} />
         </Composer>
         <InfoBar c={{ agent, model: choice.model, branch: copy && known && project !== null ? branch.trim() : null }} info={info} />
       </div>

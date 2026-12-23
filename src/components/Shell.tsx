@@ -1,6 +1,6 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getVersion } from "@tauri-apps/api/app";
-import { BarChart3, Bell, BellOff, Bot, Hourglass, FolderKanban, Inbox, LayoutDashboard, LayoutGrid, MessagesSquare, Minus, Moon, NotebookText, Plus, Settings, Sparkles, Square, Sun, X } from "lucide-react";
+import { BarChart3, Bell, BellOff, Bot, Hourglass, FolderKanban, Inbox, LayoutDashboard, LayoutGrid, MessagesSquare, Minus, Moon, NotebookText, Plug, Plus, Settings, Sparkles, Square, Sun, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, type AgentId, type Dashboard, type TopBar } from "../lib/api";
 import { eventMeta } from "../lib/events";
@@ -14,7 +14,7 @@ import { QuotaTicker } from "./TopBar";
 import { ErrorLine, Spinner } from "./ui";
 import { useLang, useT } from "../lib/i18n";
 
-export type Page = { name: "dashboard" | "stats" | "projects" | "project" | "inbox" | "assistant" | "recaps" | "settings" | "chat"; projectId?: number; tab?: string; chatId?: number; workspaceId?: number; moduleId?: number; agent?: AgentId; draft?: string }; // chat without an id: a new conversation, with `agent`
+export type Page = { name: "dashboard" | "stats" | "projects" | "project" | "inbox" | "assistant" | "tools" | "recaps" | "settings" | "chat"; projectId?: number; tab?: string; chatId?: number; workspaceId?: number; moduleId?: number; agent?: AgentId; draft?: string }; // chat without an id: a new conversation, with `agent`
 
 export function TitleBar({ dash, bar, theme, onTheme, go }: { dash: Dashboard | null; bar: TopBar; theme: "light" | "dark"; onTheme: () => void; go: (p: Page) => void }) {
   const t = useT();
@@ -77,6 +77,7 @@ export function Sidebar({ page, mini, go, onMode, dash, onCapture }: { page: Pag
     ["stats", <BarChart3 size={18} />, t("stats")],
     ["projects", <FolderKanban size={18} />, t("projects")],
     ["assistant", <Bot size={18} />, t("assistant")],
+    ["tools", <Plug size={18} />, t("tools")],
     ["recaps", <NotebookText size={18} />, t("recaps")],
   ];
   const current = page.name === "project" ? "projects" : page.name;

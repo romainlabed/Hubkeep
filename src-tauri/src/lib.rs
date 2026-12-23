@@ -4,6 +4,7 @@ mod commands;
 mod convo;
 mod db;
 mod health;
+mod homes;
 mod hooks;
 mod integration;
 mod launcher;
@@ -13,7 +14,9 @@ mod pty;
 mod runs;
 mod scheduler;
 mod server;
+mod servers;
 mod settings;
+mod skills;
 mod terminal;
 mod toast;
 mod tools;
@@ -165,6 +168,10 @@ fn ask_quit(app: &AppHandle) {
 
 pub fn apply_autostart(app: &AppHandle, enabled: bool) {
     use tauri_plugin_autostart::ManagerExt;
+    // a test instance shares the installed app's entry
+    if std::env::var_os("HUBKEEP_DATA_DIR").is_some() {
+        return;
+    }
     let al = app.autolaunch();
     let _ = if enabled { al.enable() } else { al.disable() };
 }
@@ -360,6 +367,20 @@ pub fn run() {
             commands::write_terminal,
             commands::resize_terminal,
             commands::close_terminal,
+            commands::list_skills,
+            commands::read_skill,
+            commands::save_skill,
+            commands::create_skill,
+            commands::copy_skill,
+            commands::delete_skill,
+            commands::compare_skills,
+            commands::list_servers,
+            commands::switch_server,
+            commands::add_server,
+            commands::remove_server,
+            commands::login_server,
+            commands::project_servers,
+            commands::set_project_server,
         ])
         .build(tauri::generate_context!())
         .expect("error while running Hubkeep")

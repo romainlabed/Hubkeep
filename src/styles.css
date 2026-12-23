@@ -1347,3 +1347,117 @@ button.heat-cell { cursor: pointer; }
 .template-list [role="radio"] { flex: 1; display: flex; align-items: baseline; gap: 10px; padding: 9px 12px; border: 1px solid var(--border-strong); border-radius: 10px; background: transparent; cursor: pointer; text-align: left; }
 .template-list [role="radio"].on { border-color: var(--accent); background: var(--accent-soft); }
 .template-list .icon-btn.on { color: var(--warn); }
+
+/* tools: MCP servers and skills */
+.drift-count { min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--warn-soft); color: var(--warn-text); font-size: 0.85em; text-align: center; }
+.owner { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.skill-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+.skill-card { display: flex; flex-direction: column; gap: 9px; padding: 15px 17px; text-align: left; cursor: pointer; color: inherit; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); min-width: 0; }
+.skill-card:hover { border-color: var(--border-strong); }
+.skill-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.skill-top strong { overflow-wrap: anywhere; }
+.skill-desc { flex: 1; color: var(--text-2); font-size: 0.92em; line-height: 1.45; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.skill-owners { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; padding-top: 10px; border-top: 1px solid var(--border); font-size: 0.86em; color: var(--text-2); }
+.skill-view { display: grid; grid-template-columns: minmax(0, 1fr) 270px; gap: 24px; align-items: start; }
+.skill-doc { min-width: 0; }
+.skill-doc textarea { width: 100%; min-height: 56vh; font-size: 0.88em; line-height: 1.5; }
+.skill-about { padding: 12px 14px; margin-bottom: 14px; border-radius: 11px; background: var(--surface-2); color: var(--text-2); }
+.skill-side { display: flex; flex-direction: column; gap: 7px; position: sticky; top: 0; }
+.skill-side h3, .skill-diff h3 { font-size: 0.78em; color: var(--text-3); text-transform: uppercase; letter-spacing: 0.04em; margin-top: 8px; }
+.skill-place { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; background: transparent; color: inherit; cursor: pointer; }
+.skill-place:hover:not(:disabled) { background: var(--surface-2); }
+.skill-place.on, .version.on { border-color: var(--accent); background: var(--accent-soft); }
+.skill-path { overflow-wrap: anywhere; }
+.skill-files { list-style: none; margin: 0; padding: 0; font-size: 0.86em; color: var(--text-2); display: flex; flex-direction: column; gap: 4px; }
+.skill-files li { display: flex; gap: 6px; align-items: center; overflow-wrap: anywhere; }
+.skill-files svg { flex: none; }
+.pick-list { display: flex; flex-direction: column; gap: 2px; max-height: 50vh; overflow: auto; }
+.place-pick { display: flex; align-items: center; gap: 11px; padding: 8px 10px; border-radius: 10px; cursor: pointer; }
+.place-pick:hover { background: var(--surface-2); }
+.place-pick.off { opacity: 0.6; cursor: default; }
+.versions { display: flex; flex-wrap: wrap; gap: 10px; }
+.version { flex: 1 1 220px; display: flex; flex-direction: column; gap: 7px; padding: 12px 14px; text-align: left; border: 1px solid var(--border-strong); border-radius: 12px; background: transparent; color: inherit; cursor: pointer; }
+.skill-diff { display: flex; flex-direction: column; gap: 8px; }
+.skill-diff .diff { font-family: var(--mono); font-size: 0.84em; white-space: pre-wrap; overflow-wrap: anywhere; }
+.server-target { overflow-wrap: anywhere; }
+.server-notes { display: flex; flex-wrap: wrap; gap: 5px; }
+.server-agents { display: flex; flex-wrap: wrap; gap: 8px 18px; }
+.server-agent { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+.mcp-rows { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 2px 28px; }
+.mcp-row { display: flex; align-items: center; gap: 9px; padding: 7px 2px; cursor: pointer; }
+.mcp-row .faded { opacity: 0.3; }
+.mcp-pick { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; box-sizing: border-box; width: 320px; max-height: 60vh; overflow: auto; }
+.mcp-pick > p { margin: 0 0 4px; }
+@media (max-width: 900px) { .skill-view { grid-template-columns: minmax(0, 1fr); } .skill-side { position: static; } }
+@media (min-width: 1000px) {
+  /* long names are cut rather than push the send button to a second line */
+  .composer-bar { flex-wrap: nowrap; }
+  .composer-bar .select-btn { flex: 0 1 auto; overflow: hidden; }
+  .composer-bar .select-btn > svg, .composer-bar .mcp-btn { flex: none; }
+}
+
+/* tools: the grid */
+.page.tools-page { max-width: 1800px; height: 100%; padding-bottom: 14px; }
+.tools-page .toolbar { flex: none; }
+.tool-box { flex: 0 1 auto; min-height: 260px; overflow: auto; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+.tool-box::-webkit-scrollbar-corner { background: transparent; }
+.tool-grid { border-collapse: separate; border-spacing: 0; width: 100%; table-layout: fixed; }
+.tool-grid .c-agents { width: 112px; }
+.tool-grid .c-sides { width: 142px; }
+.tool-grid .c-project { width: 88px; }
+.tool-grid .c-group { width: 108px; }
+.tool-grid .c-name { width: auto; }
+.tool-grid th { position: sticky; top: 32px; z-index: 2; background: var(--surface); padding: 9px 4px 7px; font-weight: 500; font-size: 0.88em; color: var(--text-2); text-align: center; vertical-align: bottom; border-bottom: 1px solid var(--border-strong); }
+.tool-grid td { padding: 3px; text-align: center; background: var(--surface); }
+.tool-grid :is(th, td):first-child { position: sticky; left: -1px; z-index: 1; padding-left: 16px; text-align: left; }
+.tool-grid th:first-child { z-index: 3; font-size: 1.05em; font-weight: 650; color: var(--text); }
+.tool-grid tbody tr:hover td { background: var(--surface-2); }
+.tool-grid .tool-first { border-left: 1px solid var(--border-strong); }
+.tool-grid .project-logo { margin: 0 auto 4px; }
+.tool-project { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tool-grid .tool-section :is(th, td) { background: var(--surface-2); border-bottom: 0; }
+.tool-grid .tool-section th { top: auto; z-index: 1; padding: 7px 4px 7px 16px; font-size: 0.95em; }
+.tool-section th > span { display: flex; align-items: center; gap: 8px; }
+.tool-section .project-logo { margin: 0; }
+.tool-section small { color: var(--text-2); font-weight: 400; }
+.tool-groups th { top: -1px; height: 34px; padding: 6px 4px 0; border-bottom: 0; }
+.tool-groups button { display: inline-flex; align-items: center; justify-content: center; gap: 4px; max-width: 100%; height: 27px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; color: var(--text); font-weight: 600; cursor: pointer; }
+.tool-groups button:hover { background: var(--surface-3); }
+.tool-groups button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tool-groups small { color: var(--text-2); font-weight: 400; }
+.tool-groups svg { flex: none; }
+.tool-name { display: block; width: 100%; padding: 4px 6px 4px 0; border: 0; background: transparent; color: inherit; text-align: left; line-height: 1.35; cursor: pointer; }
+.tool-name :is(strong, small) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tool-name small { color: var(--text-2); font-size: 0.88em; }
+.tool-name:hover strong { color: var(--accent-text); }
+.tool-name strong .muted { font-weight: 400; }
+.tool-agents, .tool-sides { display: flex; justify-content: center; gap: 3px; }
+.tool-agents button { position: relative; width: 32px; height: 32px; display: grid; place-items: center; border: 0; border-radius: 8px; background: transparent; cursor: pointer; }
+.tool-agents button[aria-pressed="false"] > * { filter: grayscale(1); opacity: 0.35; }
+.tool-agents button[aria-pressed="true"], .tool-agents button:hover { background: var(--surface-3); }
+.tool-sides button { position: relative; height: 28px; padding: 0 8px; border: 1px dashed var(--border-strong); border-radius: 8px; background: transparent; color: var(--text-2); font-size: 0.86em; cursor: pointer; }
+.tool-sides button[aria-pressed="true"] { border: 1px solid transparent; background: var(--accent-soft); color: var(--accent-text); font-weight: 600; }
+.tool-sides button:hover { border-color: var(--accent); }
+.tool-cell { position: relative; width: 100%; height: 33px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 8px; background: var(--surface-3); color: var(--text-2); font-weight: 650; cursor: pointer; overflow: hidden; }
+.tool-cell:hover { box-shadow: inset 0 0 0 2px var(--accent); }
+.tool-cell.on { background: var(--accent); color: #fff; }
+.tool-cell.via { background: var(--accent-soft); color: var(--accent-text); cursor: default; box-shadow: none; }
+.tool-cell.part { background: var(--accent-soft); color: var(--accent-text); box-shadow: inset 0 0 0 1.5px var(--accent); }
+.tool-cell.differs { background: var(--warn-soft); color: var(--warn-text); }
+.tool-cell.dead { opacity: 0.4; cursor: not-allowed; box-shadow: none; }
+.tool-cell.sum { background: transparent; box-shadow: inset 0 0 0 1px var(--border-strong); color: var(--text); font-size: 0.92em; font-variant-numeric: tabular-nums; }
+.tool-cell.sum:hover { box-shadow: inset 0 0 0 2px var(--accent); }
+.tool-cell.sum.none { color: var(--text-2); }
+.tool-cell.sum.warn { color: var(--warn-text); }
+.tool-cell.sum i { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--accent); }
+/* what is missing somewhere */
+:is(.tool-agents, .tool-sides) .part::after, .tool-cell.part::after { content: ""; position: absolute; top: 3px; right: 3px; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
+.tool-key { flex: none; display: flex; flex-wrap: wrap; gap: 6px 20px; font-size: 0.88em; color: var(--text-2); }
+.tool-key span { display: inline-flex; align-items: center; gap: 7px; }
+.tool-key .tool-cell { width: 24px; height: 20px; border-radius: 6px; cursor: default; }
+.tool-list { display: flex; flex-direction: column; gap: 2px; margin-top: 8px; }
+.tool-list > div { display: flex; align-items: center; gap: 11px; min-height: 42px; }
+.tool-list small { display: block; color: var(--text-2); }
+.tool-list .tool-cell { width: 58px; flex: none; }
+.tool-group h3 { display: flex; align-items: center; gap: 6px; margin-top: 16px; }
+.toast button { margin-left: 8px; padding: 3px 10px; border: 0; border-radius: 7px; background: var(--accent-soft); color: var(--accent-text); font-weight: 650; cursor: pointer; }

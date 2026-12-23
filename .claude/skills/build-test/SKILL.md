@@ -68,6 +68,23 @@ Un ticket sans projet (boîte de réception globale) a `project_id` NULL : le li
 
 Statuts lus dans `~/.claude/sessions/<pid>.json` (observés sur Claude Code 2.1.355) : `busy`, `waiting`, `shell` (tour fini, shell de fond actif), `idle`. À la fin d'un shell de fond, Claude relance un tour, puis envoie un `Stop` avec `background_tasks` vide : c'est lui qui notifie.
 
+## Tester la page Outils (MCP et skills)
+
+Avec `HUBKEEP_DATA_DIR`, `homes.rs` remplace les dossiers personnels par `<données>/home-wsl` et `<données>/home-windows` : une instance de test n'écrit jamais dans les vrais réglages des agents. Y créer `.claude/`, `.codex/`, `.gemini/config/` (un agent sans dossier n'a pas d'interrupteur) et de faux skills, ajouter les projets avec la commande `create_project`, puis appeler `list_skills`, `copy_skill`, `switch_server`… par CDP et relire les fichiers écrits.
+
+Comment chaque agent coupe un MCP (vérifié le 2026-12-22, Claude Code 2.1.356, Codex 0.179.0, `agy` 1.6.2) :
+- **Claude** : `deniedMcpServers: [{"serverName": …}]`, dans `~/.claude/settings.json` (partout) ou `--settings` (une session) ; vaut pour les MCP globaux, d'un dossier et de `.mcp.json`, garde la définition et la connexion. Ne pas utiliser `projects[…].disabledMcpServers` ni `mcp_toggle` : une session ne peut plus réactiver le MCP. `--disallowedTools mcp__x` ne le coupe pas. `~/.claude.json` : prendre le verrou `~/.claude.json.lock` (dossier).
+- **Codex** : `enabled = false` dans `config.toml`, ou `config.mcp_servers.<nom>.enabled` dans `thread/start` et `thread/resume`, seulement pour un nom qu'il connaît. Preuve sans se fier au modèle : événements `mcpServer/startupStatus/updated`.
+- **Antigravity** : `disabled: true` dans `~/.gemini/config/mcp_config.json` (parfois vide, 0 octet). Aucun réglage par conversation trouvé : ses MCP globaux démarrent toujours.
+
+Un MCP qui marche des deux côtés (`servers.rs`, vérifié le 2026-12-23 avec un vrai MCP dans chaque sens et `claude mcp list`) :
+- Une adresse est copiée telle quelle. Un programme n'est pas réinstallé : l'autre système lance celui qui existe, par `wsl.exe` ou par le script `~/.hubkeep/mcp-run`. Les variables passent grâce à `WSLENV` ; `wsl.exe -e` n'a pas le PATH de nvm, et un shell de connexion écrit son message d'accueil sur stdout, d'où ce script.
+- Même MCP sur les deux systèmes = une ligne ; même nom mais réglages différents = deux lignes.
+- Preuve rapide : `HOME=<données>/home-wsl claude mcp list` depuis ce dossier affiche « Connected » sans toucher aux vrais réglages.
+- Les agents lancés par Hubkeep tournent dans WSL : la case d'un projet reste grisée tant que le MCP n'est pas connecté à WSL.
+
+Avant d'ajouter une classe CSS, chercher son nom dans `styles.css` : `.pick` et `.count` existaient déjà et la nouvelle règle modifiait d'autres écrans.
+
 ## Tester le Chat (Claude, Codex, Antigravity) en vrai
 
 1. Instance isolée (port 51234, `HUBKEEP_DATA_DIR` neuf, `--remote-debugging-port=9226`), avec dans `projects` un projet dont le dossier est un petit dépôt git jetable dans WSL.
