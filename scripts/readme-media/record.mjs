@@ -78,8 +78,9 @@ async function still(name) { if (only && !only.includes(name)) return; await ev(
 
 await ev(`Object.keys(localStorage).filter((k) => k.startsWith('hubkeep.view.')).forEach((k) => localStorage.removeItem(k))`); // views of an earlier recording
 // the app reopens on its last mode and conversation: start from a new conversation, then the hub
+await ev(`document.querySelector('.side-modes button').click()`); await sleep(600);
+await ev(`localStorage.setItem('hubkeep.chat', '')`);
 await ev(`document.querySelector('.side-modes button:last-child').click()`); await sleep(600);
-await ev(`document.querySelector('.new-chat').click()`); await sleep(600);
 await ev(`document.querySelector('.side-modes button').click()`); await sleep(600);
 
 // ---------- stills ----------
