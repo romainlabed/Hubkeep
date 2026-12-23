@@ -202,6 +202,14 @@ try {
   await escape();
   await sleep(200);
   expect("Escape closes it", !(await opened()).length);
+  const asks = await mod({ kind: "questions", x: 21000, y: 20000, config: { questions: [{ question: "Smoke?" }] } });
+  await until("the questions module", () => evaluate(`!!document.querySelector('[data-module="${asks}"]')`));
+  await rightClick(`[data-module="${asks}"] > header`);
+  await sleep(200);
+  expect("a questions module cannot be duplicated", (await opened()).length === 3 && !(await opened()).some((l) => /^(Duplicate|Dupliquer)$/.test(l)), JSON.stringify(await opened()));
+  await escape();
+  await sleep(200);
+  await invoke("delete_module", { id: asks });
   expect("a text field keeps the browser's menu", (await rightClick(".canvas textarea")) && !(await opened()).length);
   await invoke("delete_module", { id: added.id });
 
