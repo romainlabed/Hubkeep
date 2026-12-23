@@ -51,7 +51,9 @@ struct Handle {
 #[derive(Default)]
 pub struct Convos {
     open: Mutex<HashMap<i64, Handle>>,
-    viewing: Mutex<Option<i64>>, // conversation on screen
+    viewing: Mutex<HashSet<i64>>, // conversations on screen
+    pub canvas: Mutex<HashMap<i64, i64>>, // workspace last shown, by project
+    keys: Mutex<HashMap<String, i64>>, // what lets an orchestrator, by conversation, use its tools
 }
 
 // ---------------------------------------------------------------- database
@@ -208,6 +210,11 @@ fn rule(ask: &Ask, cwd: &str) -> String {
     }
 }
 
+/// A tool of the orchestrator's own server, which checks by itself what it may do.
+fn own_tool(ask: &Ask) -> bool {
+    ask.kind == "permission" && ask.act == "other" && (ask.tool == agents::CANVAS || ask.tool.starts_with(&format!("mcp__{}__", agents::CANVAS)))
+}
+
 /// May the agent go on without asking the user?
 fn granted(ask: &Ask, mode: &str, cwd: &str, allowed: &HashSet<String>) -> bool {
     if ask.kind != "permission" {
@@ -274,6 +281,8 @@ pub struct New {
     pub effort: String,
     pub mode: String,
     pub branch: Option<String>, // work in a new worktree on this branch
+    pub role: &'static str,     // "orchestrator", or empty
+    pub parent: Option<i64>,    // the orchestrator that started it
 }
 
 fn check_mode(agent: &str, mode: &str) -> anyhow::Result<()> {
@@ -332,8 +341,8 @@ pub fn create(state: &AppState, n: New) -> anyhow::Result<i64> {
     let branch = hooks::git_branch(&state.win_path(&cwd), &state.distro());
     let conn = state.db.lock().unwrap();
     conn.execute(
-        "INSERT INTO conversations (project_id, agent, title, cwd, branch, model, effort, mode, created_at, updated_at) VALUES (?1,?2,'…',?3,?4,?5,?6,?7,?8,?8)",
-        (n.project, &n.agent, &cwd, &branch, &n.model, &n.effort, &n.mode, db::now()),
+        "INSERT INTO conversations (project_id, agent, title, cwd, branch, model, effort, mode, created_at, updated_at, role, parent) VALUES (?1,?2,'…',?3,?4,?5,?6,?7,?8,?8,?9,?10)",
+        (n.project, &n.agent, &cwd, &branch, &n.model, &n.effort, &n.mode, db::now(), n.role, n.parent),
     )?;
     Ok(conn.last_insert_rowid())
 }
@@ -477,19 +486,23 @@ pub fn delete(state: &AppState, id: i64) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The page shows this conversation now (None: another page).
-pub fn view(state: &AppState, id: Option<i64>) {
-    *state.convos.viewing.lock().unwrap() = id;
-    if let Some(id) = id {
-        if state.db.lock().unwrap().execute("UPDATE conversations SET unread = 0 WHERE id = ?1 AND unread = 1", [id]).unwrap_or(0) > 0 {
-            state.emit_changed();
-        }
+/// The page shows these conversations now.
+pub fn view(state: &AppState, ids: Vec<i64>) {
+    let read = state.db.lock().unwrap().execute("UPDATE conversations SET unread = 0 WHERE unread = 1 AND id IN (SELECT value FROM json_each(?1))", [json!(ids).to_string()]).unwrap_or(0);
+    *state.convos.viewing.lock().unwrap() = ids.into_iter().collect();
+    if read > 0 {
+        state.emit_changed();
     }
+}
+
+/// The orchestrator a key was given to.
+pub fn of_key(state: &AppState, key: &str) -> Option<i64> {
+    state.convos.keys.lock().unwrap().get(key).copied()
 }
 
 fn on_screen(state: &AppState, id: i64) -> bool {
     use tauri::Manager;
-    *state.convos.viewing.lock().unwrap() == Some(id) && state.app.get_webview_window("main").is_some_and(|w| w.is_focused().unwrap_or(false))
+    state.convos.viewing.lock().unwrap().contains(&id) && state.app.get_webview_window("main").is_some_and(|w| w.is_focused().unwrap_or(false))
 }
 
 /// Agents in the middle of something.
@@ -714,7 +727,19 @@ async fn session(state: &Shared, id: i64, rx: &mut UnboundedReceiver<Cmd>, queue
     let s = |k: &str| c[k].as_str().unwrap_or("").to_string();
     let (agent, cwd) = (s("agent"), s("cwd"));
     let resume = c["started"] == 1;
-    let mut start = Start { agent: agent.clone(), cwd: cwd.clone(), session: s("session"), resume, model: s("model"), effort: s("effort"), mode: s("mode"), probe: false };
+    let mut start = Start { agent: agent.clone(), cwd: cwd.clone(), session: s("session"), resume, model: s("model"), effort: s("effort"), mode: s("mode"), ..Default::default() };
+    let orchestrator = c["role"] == "orchestrator";
+    if orchestrator {
+        let key = format!("{}{}", uuid(), uuid());
+        let mut keys = state.convos.keys.lock().unwrap();
+        keys.retain(|_, of| *of != id);
+        // another program on the port would leave it without its tools
+        if let Some(e) = state.server_error.read().unwrap().as_ref() {
+            anyhow::bail!("the orchestrator needs Hubkeep's local server, which is stopped ({e}): change its port in the settings");
+        }
+        start.tools_url = format!("http://127.0.0.1:{}/canvas/{key}", state.settings().port);
+        keys.insert(key, id);
+    }
     let st = state.clone();
     let (branch, sid) = (c["branch"].as_str().map(String::from), start.session.clone());
     let path = tokio::task::spawn_blocking(move || -> anyhow::Result<String> {
@@ -780,7 +805,7 @@ async fn session(state: &Shared, id: i64, rx: &mut UnboundedReceiver<Cmd>, queue
                         }
                         Out::Ask(ask) => {
                             let mode: String = state.db.lock().unwrap().query_row("SELECT mode FROM conversations WHERE id = ?1", [id], |r| r.get(0))?;
-                            if granted(&ask, &mode, &cwd, &live.lock().unwrap().allowed) {
+                            if (orchestrator && own_tool(&ask)) || granted(&ask, &mode, &cwd, &live.lock().unwrap().allowed) {
                                 let m = proto.answer(&ask, &Answer { allow: true, ..Default::default() });
                                 p.write(&m).await;
                                 continue;
@@ -953,7 +978,7 @@ fn forget(state: &AppState, id: i64, live: &Mutex<Live>, ask: &str) {
 }
 
 /// Random (version 4) UUID, from SQLite's generator.
-fn uuid() -> String {
+pub fn uuid() -> String {
     let hex: String = Connection::open_in_memory().and_then(|c| c.query_row("SELECT lower(hex(randomblob(16)))", [], |r| r.get(0))).unwrap_or_default();
     format!("{}-{}-4{}-a{}-{}", &hex[..8], &hex[8..12], &hex[13..16], &hex[17..20], &hex[20..])
 }

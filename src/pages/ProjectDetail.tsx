@@ -4,23 +4,26 @@ import { useEffect, useState } from "react";
 import { Board, Issues } from "../components/Backlog";
 import { EventsView } from "../components/Events";
 import { RichMarkdown } from "../components/Readme";
-import { Select } from "../components/controls";
+import { ask, Select } from "../components/controls";
 import { SessionCard } from "../components/Sessions";
 import type { Page } from "../components/Shell";
 import { Empty, ErrorLine, Modal, ProjectLogo, projectHue, Spinner } from "../components/ui";
-import { api, toUploads, type Project } from "../lib/api";
+import { api, toUploads, type Project, type Settings } from "../lib/api";
 import { timeAgo } from "../lib/format";
 import { useAction, useLive } from "../lib/hooks";
 import { useLang, useT, type Key } from "../lib/i18n";
 import { HealthLine } from "./Projects";
+import { WorkspacePage } from "./Workspace";
 
-const TABS = ["overview", "backlog", "sessions", "events"] as const;
+const TABS = ["canvas", "overview", "backlog", "sessions", "events"] as const;
+/** A project opens on its workspace. */
+export const isCanvas = (tab?: string) => !(TABS as readonly string[]).includes(tab ?? "") || tab === "canvas";
 
-export function ProjectDetail({ id, tab, go, dormantDays }: { id: number; tab?: string; go: (p: Page) => void; dormantDays: number }) {
+export function ProjectDetail({ id, page, go, settings }: { id: number; page: Page; go: (p: Page) => void; settings: Settings }) {
   const t = useT();
   const lang = useLang();
   const { data, error } = useLive(() => api.getProject(id), [id]);
-  const current = (TABS as readonly string[]).includes(tab ?? "") ? tab! : "overview";
+  const current = isCanvas(page.tab) ? "canvas" : page.tab!;
   const [editing, setEditing] = useState(false);
   const triage = useAction();
   const [readme, setReadme] = useState<{ text: string | null } | null>(null); // null = loading
@@ -32,6 +35,10 @@ export function ProjectDetail({ id, tab, go, dormantDays }: { id: number; tab?: 
   if (!data) return <div className="page"><ErrorLine error={error} /></div>;
   const p = data.project;
   const setTab = (tb: string) => go({ name: "project", projectId: id, tab: tb });
+  const tabs = TABS.map((tb) => (
+    <button key={tb} className={current === tb ? "on" : ""} onClick={() => setTab(tb)}>{t(tb as Key)}</button>
+  ));
+  if (current === "canvas") return <WorkspacePage key={id} project={p} page={page} go={go} settings={settings} tabs={tabs} />;
 
   return (
     <div className="page">
@@ -53,11 +60,7 @@ export function ProjectDetail({ id, tab, go, dormantDays }: { id: number; tab?: 
           <button className="icon-btn" onClick={() => setEditing(true)} aria-label={t("edit")}><Pencil size={16} /></button>
         </div>
       </header>
-      <nav className="tabs">
-        {TABS.map((tb) => (
-          <button key={tb} className={current === tb ? "on" : ""} onClick={() => setTab(tb)}>{t(tb as Key)}</button>
-        ))}
-      </nav>
+      <nav className="tabs">{tabs}</nav>
 
       {current === "overview" && (
         <>
@@ -90,7 +93,7 @@ export function ProjectDetail({ id, tab, go, dormantDays }: { id: number; tab?: 
                 {p.lidspace_url && <li><button className="link" onClick={() => openUrl(p.lidspace_url!)}><BookOpen size={14} /> {t("lidspace")}</button></li>}
                 <li><button className="link" onClick={() => openPath(p.win_path)}><FolderOpen size={14} /> <span className="mono small">{p.path}</span></button></li>
               </ul>
-              <HealthLine p={p} dormantDays={dormantDays} />
+              <HealthLine p={p} dormantDays={settings.dormant_days} />
               {!!p.health?.open_prs?.length && (
                 <div className="about-prs">
                   {p.health.open_prs.map((pr) => (
@@ -145,7 +148,7 @@ function EditProject({ p, onClose, onDeleted }: { p: Project; onClose: () => voi
       onClose={onClose}
       footer={
         <>
-          <button className="btn ghost danger" onClick={() => confirm(t("confirmDelete")) && run(async () => { await api.deleteProject(p.id); onDeleted(); })}>
+          <button className="btn ghost danger" onClick={async () => (await ask(t("confirmDelete"))) && run(async () => { await api.deleteProject(p.id); onDeleted(); })}>
             <Trash2 size={15} /> {t("delete")}
           </button>
           <div className="grow" />

@@ -10,7 +10,7 @@ Le projet est côté Windows (`E:\ProjectDev\Hubkeep`). Depuis WSL, tout se lanc
 ## Étapes
 
 1. Front : `cd /mnt/e/ProjectDev/Hubkeep && cmd.exe /c "npx tsc --noEmit && npx vite build"`.
-2. Backend : `cd src-tauri && cmd.exe /c "cargo test --lib"` (tests de `paths`, `db`, `health`, `integration`, `assistant`, `launcher`, `runs`, `settings`, `winctl`, `tools`). `tauri::generate_context!` exige que `dist/` existe : lancer l'étape 1 avant.
+2. Backend : `cd src-tauri && cmd.exe /c "cargo test --lib"` (tests de `paths`, `db`, `health`, `integration`, `assistant`, `launcher`, `runs`, `settings`, `winctl`, `tools`, `workspace`). `tauri::generate_context!` exige que `dist/` existe : lancer l'étape 1 avant.
 3. App de debug : `cmd.exe /c "npx tauri build --debug --no-bundle"` → `src-tauri\target\debug\hubkeep.exe`.
 4. Instance isolée (ne touche ni aux données ni au port de l'app installée) : dossier `%TEMP%\hubkeep-test` avec un `settings.json` qui met `"port": 47899` et coupe notifications/autostart/récap/maj (voir `scripts/dev-shots.ps1`), puis
    `powershell.exe -NoProfile -Command "\$env:HUBKEEP_DATA_DIR=\"\$env:TEMP\hubkeep-test\"; \$env:WEBVIEW2_USER_DATA_FOLDER=\"\$env:TEMP\hubkeep-test\webview\"; \$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--remote-debugging-port=9224'; Start-Process 'E:\ProjectDev\Hubkeep\src-tauri\target\debug\hubkeep.exe'"`.
@@ -83,3 +83,17 @@ Architecture : `agents.rs` ne fait que traduire (testable avec des messages enre
 - Modèle et réflexion par défaut (`Out::Defaults`, colonne `agent_info.defaults`) : Claude `get_settings` → `applied` (lancé avec `--setting-sources user` et `disableAllHooks`, sinon le modèle choisi par l'utilisateur est ignoré ou une session apparaît) ; Codex `config/read` ; Antigravity `session/new` → `configOptions` (ne crée pas de conversation, seulement un journal).
 - Lancement caché depuis Windows : le PATH du shell de l'utilisateur est lu une fois avec `zsh -lic`, puis `wsl.exe -e env PATH=… sh -c 'echo $$ >&2; … exec'`. Code 127 = outil absent. PowerShell casse les guillemets de ces arguments : tester avec node.
 - Une session ouverte dans un terminal n'est jamais reprise dans l'app (`session_live`), et une conversation « Sans projet » travaille dans `~/.hubkeep/chat`, jamais dans le dossier personnel entier.
+
+## Espaces de travail (canvas, terminal, orchestrateur)
+
+- Géométrie (zoom, aimantation) : `node scripts/canvas-test.mjs` (inclus dans `npm run check`).
+- De bout en bout, sur l'instance isolée lancée avec `--remote-debugging-port=9226`, port 51234, et un petit dépôt Git jetable enregistré comme projet : copier `scripts/workspace-smoke.mjs` dans `%TEMP%`, puis `node.exe workspace-smoke.mjs <id projet> none` (~20 s : glisser, isolation d'un module HTML, terminal, templates) ou `… <id projet> claude,codex,antigravity` (~20 s de plus par agent, modèles économiques, sur les abonnements de l'utilisateur).
+- L'app Hubkeep de l'utilisateur, si elle tourne, enregistre le dépôt jetable comme projet à cause des hooks de Claude : lui dire lequel supprimer.
+- Ne jamais lancer le test pendant qu'une compilation a échoué : il tournerait sur l'ancien binaire.
+
+Pièges vérifiés :
+- **ConPTY demande la position du curseur (`ESC[6n`) et attend la réponse** avant de lancer le programme : `pty.rs` répond lui-même, sinon un terminal ouvert sans page affichée reste vide.
+- **Tauri injecte son pont (`__TAURI_INTERNALS__`, `ipc`) dans toutes les iframes**, même sandboxées. L'isolation d'un module HTML tient à la CSP de son document (`default-src 'none'`) et au `frame-src 'none'` d'`index.html` (sinon il ferait sortir des données en changeant d'adresse) : ne retirer ni l'un ni l'autre.
+- Antigravity présente un outil MCP comme une commande (`call_mcp_tool`, avec `ServerName`/`ToolName`) : `agents.rs` le renomme `mcp__<serveur>__<outil>`.
+- Deux instances sur le même port : la seconde démarre quand même, mais son orchestrateur n'aurait pas ses outils (il refuse maintenant de démarrer). Donner un port à chacune et vérifier `/health` ; dans `settings.json`, modifier le JSON avec un vrai parseur, l'app le réécrit avec des espaces.
+- L'utilisateur teste une instance pendant qu'on compile : renommer son `hubkeep.exe` (Windows le permet pendant qu'il tourne), puis compiler.

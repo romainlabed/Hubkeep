@@ -18,13 +18,28 @@ const modesOf = (agent: AgentId) => (Object.keys(MODES) as ChatMode[]).filter((m
 export function ChatPage({ page, go, settings }: { page: Page; go: (p: Page) => void; settings: Settings }) {
   const agents = useAgents();
   const id = page.chatId;
+  return id ? <ConversationView key={id} id={id} agents={agents} go={go} /> : <NewConversation key={`${page.projectId}:${page.tab}:${page.draft}:${page.agent}`} page={page} go={go} agents={agents} settings={settings} />;
+}
+
+// ---------------------------------------------------------------- which ones are on screen
+
+const onScreen = new Map<symbol, number>();
+const tellOnScreen = () => void api.viewConversations([...new Set(onScreen.values())]);
+window.addEventListener("focus", tellOnScreen); // what ended while the user was elsewhere is read now
+
+/** Counts as read, and sends no notification, while `root` is really visible. */
+function useOnScreen(id: number, root: React.RefObject<HTMLElement | null>, ready: boolean) {
   useEffect(() => {
-    const seen = () => void api.viewConversation(id ?? null);
-    seen();
-    window.addEventListener("focus", seen); // what ended while the user was elsewhere is read now
-    return () => { window.removeEventListener("focus", seen); api.viewConversation(null); };
-  }, [id]);
-  return id ? <Conversation key={id} id={id} agents={agents} go={go} /> : <NewConversation key={`${page.projectId}:${page.tab}:${page.draft}:${page.agent}`} page={page} go={go} agents={agents} settings={settings} />;
+    if (!root.current) return;
+    const me = Symbol();
+    const o = new IntersectionObserver(([e]) => {
+      if (e.isIntersecting) onScreen.set(me, id);
+      else onScreen.delete(me);
+      tellOnScreen();
+    }, { threshold: 0.2 });
+    o.observe(root.current);
+    return () => { o.disconnect(); onScreen.delete(me); tellOnScreen(); };
+  }, [id, root, ready]);
 }
 
 // ---------------------------------------------------------------- what the backend sends
@@ -71,9 +86,17 @@ function useConversation(id: number) {
 
 const PAGE = 200; // entries drawn at first: a resumed session may hold thousands
 
-function Conversation({ id, agents, go }: { id: number; agents: Partial<Record<AgentId, AgentInfo>>; go: (p: Page) => void }) {
+/** `embedded`: one of several on a canvas, it does not take the keyboard by itself. */
+export function ConversationView({ id, agents, go, embedded, onInfo, onReset }: {
+  id: number; agents: Partial<Record<AgentId, AgentInfo>>; go: (p: Page) => void;
+  embedded?: boolean; onInfo?: (i: { title: string; state: string }) => void; onReset?: () => void;
+}) {
   const t = useT();
   const { data, error } = useConversation(id);
+  const root = useRef<HTMLDivElement>(null);
+  useOnScreen(id, root, !!data);
+  const { title, state } = data?.conversation ?? {};
+  useEffect(() => { if (title && state) onInfo?.({ title, state }); }, [title, state, onInfo]);
   const [shown, setShown] = useState(PAGE);
   const scroll = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
@@ -87,20 +110,21 @@ function Conversation({ id, agents, go }: { id: number; agents: Partial<Record<A
   useEffect(() => {
     // before the others: a menu or a window that is open takes Escape for itself
     const k = (e: KeyboardEvent) => {
+      if (embedded && !root.current?.contains(document.activeElement)) return;
       if (e.key === "Escape" && busyRef.current && !document.querySelector(".modal-backdrop, .popover, .chat-rename")) api.interruptConversation(id);
     };
     window.addEventListener("keydown", k, true);
     return () => window.removeEventListener("keydown", k, true);
-  }, [id]);
+  }, [id, embedded]);
 
-  if (error) return <Empty icon={<Bot size={28} />}>{error}</Empty>;
+  if (error) return <Empty icon={<Bot size={28} />}>{error} {onReset && <button className="btn small" onClick={onReset}>{t("cNew")}</button>}</Empty>;
   if (!data) return null;
   const { conversation: c, entries, asks } = data;
   const name = AGENTS[c.agent].name;
   const hidden = Math.max(0, entries.length - shown);
   const patch = (p: Parameters<typeof api.updateConversation>[1]) => api.updateConversation(id, p).catch((e) => toast(String(e), true));
   return (
-    <div className={`convo ai-${c.agent}`}>
+    <div className={`convo ai-${c.agent}`} ref={root}>
       <header className="convo-head">
         <AgentMark agent={c.agent} size={24} />
         <h1 title={c.title}>{c.title}</h1>
@@ -114,10 +138,10 @@ function Conversation({ id, agents, go }: { id: number; agents: Partial<Record<A
           {c.state === "working" && <p className="convo-busy" role="status"><span className={`glyph ai-${c.agent}`}><AgentLogo agent={c.agent} /></span> {t("cBusy", { a: name })}</p>}
         </div>
       </div>
-      <Composer draftKey={String(id)} agent={c.agent} busy={busy} onStop={() => api.interruptConversation(id)}
+      <Composer draftKey={String(id)} quiet={embedded} agent={c.agent} busy={busy} onStop={() => api.interruptConversation(id)}
         onSend={async (text, files) => { stick.current = true; await api.sendMessage(id, text, files); }}
         placeholder={busy ? t("cQueue", { a: name }) : t("cPlaceholder", { a: name })}>
-        <Choices agent={c.agent} info={agents[c.agent]} value={c} onChange={patch} />
+        <Choices agent={c.agent} info={agents[c.agent]} value={c.role === "orchestrator" ? { model: c.model, effort: c.effort } : c} onChange={patch} />
       </Composer>
       <InfoBar c={c} info={agents[c.agent]} />
     </div>
@@ -181,7 +205,7 @@ function Tool({ d, cwd }: { d: Entry["data"]; cwd: string }) {
     <div className={`line tool ${d.status}`}>
       <Glyph>●</Glyph>
       <div>
-        <div className="tool-head"><b>{d.tool}</b>{d.title && <span className={open ? "" : "folded"} title={d.title}>{short(d.title)}</span>}{d.status === "running" && <Spinner />}{d.status === "failed" && <span className="tool-failed">{t("cError")}{d.exit ? ` ${d.exit}` : ""}</span>}</div>
+        <div className="tool-head"><b>{d.tool?.replace("mcp__canvas__", "")}</b>{d.title && <span className={open ? "" : "folded"} title={d.title}>{short(d.title)}</span>}{d.status === "running" && <Spinner />}{d.status === "failed" && <span className="tool-failed">{t("cError")}{d.exit ? ` ${d.exit}` : ""}</span>}</div>
         {diffs.map((x, i) => {
           const part = x.diff.split("\n").slice(0, Math.max(0, left));
           left -= part.length;
@@ -279,8 +303,8 @@ function AskCard({ ask, c }: { ask: Ask; c: Conversation }) {
 
 const drafts = new Map<string, { text: string; files: Upload[] }>(); // unsent messages, kept while the app is open
 
-function Composer({ draftKey, initial, agent, busy, disabled, placeholder, onSend, onStop, children }: {
-  draftKey: string; initial?: string; agent: AgentId; busy?: boolean; disabled?: boolean; placeholder: string;
+export function Composer({ draftKey, initial, agent, busy, disabled, quiet, placeholder, onSend, onStop, children }: {
+  draftKey: string; quiet?: boolean; initial?: string; agent: AgentId; busy?: boolean; disabled?: boolean; placeholder: string;
   onSend: (text: string, files: Upload[]) => Promise<void>; onStop?: () => void; children?: React.ReactNode;
 }) {
   const t = useT();
@@ -313,7 +337,7 @@ function Composer({ draftKey, initial, agent, busy, disabled, placeholder, onSen
       )}
       <div className="composer-text">
         <span className="glyph" aria-hidden>❯</span>
-        <textarea autoFocus rows={1} value={text} placeholder={placeholder} aria-label={placeholder} onChange={(e) => setText(e.target.value)}
+        <textarea autoFocus={!quiet} rows={1} value={text} placeholder={placeholder} aria-label={placeholder} onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
@@ -375,7 +399,9 @@ function InfoBar({ c, info }: { c: Told; info?: AgentInfo }) {
 const LAST_KEY = "hubkeep.chatLast"; // agent, project and models chosen last time
 type Last = { agent?: AgentId; project?: number | null; models?: Partial<Record<AgentId, { model: string; effort: string }>> };
 
-function NewConversation({ page, go, agents, settings }: { page: Page; go: (p: Page) => void; agents: Partial<Record<AgentId, AgentInfo>>; settings: Settings }) {
+/** `embedded`: in a module of the page's project, whose id keeps its draft apart. */
+export function NewConversation({ page, go, agents, settings, embedded }: { page: Page; go: (p: Page) => void; agents: Partial<Record<AgentId, AgentInfo>>; settings: Settings; embedded?: number }) {
+  const draftKey = embedded ? `new:${embedded}` : "new";
   const t = useT();
   const [last] = useState<Last>(() => JSON.parse(localStorage.getItem(LAST_KEY) ?? "{}"));
   const projects = useLive(api.listProjects);
@@ -406,7 +432,7 @@ function NewConversation({ page, go, agents, settings }: { page: Page; go: (p: P
     const p = known ? project : null;
     const id = await api.createConversation({ project_id: p, agent, ...choice, branch: copy && p !== null ? branch.trim() : null, text, files });
     localStorage.setItem(LAST_KEY, JSON.stringify({ agent, project: p, models } satisfies Last));
-    drafts.delete("new");
+    drafts.delete(draftKey);
     go({ name: "chat", chatId: id });
   };
   return (
@@ -427,8 +453,8 @@ function NewConversation({ page, go, agents, settings }: { page: Page; go: (p: P
         </div>
         {info?.error && <div className="notice danger new-problem"><Problem agent={agent} error={info.error} /><button className="btn small" disabled={checking} onClick={check}>{checking ? <Spinner /> : <RefreshCw size={13} />} {t("cRecheck")}</button></div>}
         <div className="new-where">
-          <Select<number | null> label={t("project")} value={known ? project : null} onChange={setProject}
-            options={[{ value: null, label: <span className="row gap"><Bot size={16} /> {t("cNoProject")}</span> }, ...list.map((p) => ({ value: p.id, label: <span className="row gap"><ProjectLogo name={p.name} size={18} project={p} /> {p.name}</span> }))]} />
+          {!embedded && <Select<number | null> label={t("project")} value={known ? project : null} onChange={setProject}
+            options={[{ value: null, label: <span className="row gap"><Bot size={16} /> {t("cNoProject")}</span> }, ...list.map((p) => ({ value: p.id, label: <span className="row gap"><ProjectLogo name={p.name} size={18} project={p} /> {p.name}</span> }))]} />}
           {known && project !== null && (
             <div className="segmented" role="group" aria-label={t("cFolder")}>
               <button className={copy ? "" : "on"} aria-pressed={!copy} onClick={() => setCopy(false)}><FolderOpen size={14} /> {t("cMain")}</button>
@@ -437,7 +463,7 @@ function NewConversation({ page, go, agents, settings }: { page: Page; go: (p: P
           )}
           {copy && known && project !== null && <input className="mono" autoFocus value={branch} placeholder="feat/…" aria-label={t("cBranch")} title={t("cBranch")} onChange={(e) => setBranch(e.target.value)} />}
         </div>
-        <Composer draftKey="new" initial={page.draft} agent={agent} placeholder={t("cPlaceholder", { a: AGENTS[agent].name })} disabled={copy && project !== null && !branch.trim()} onSend={send}>
+        <Composer draftKey={draftKey} quiet={!!embedded} initial={page.draft} agent={agent} placeholder={t("cPlaceholder", { a: AGENTS[agent].name })} disabled={copy && project !== null && !branch.trim()} onSend={send}>
           <Choices agent={agent} info={info} value={choice} onChange={({ mode: m, ...rest }) => { if (m) setMode(m); if (Object.keys(rest).length) setModels({ ...models, [agent]: { model: choice.model, effort: choice.effort, ...rest } }); }} />
         </Composer>
         <InfoBar c={{ agent, model: choice.model, branch: copy && known && project !== null ? branch.trim() : null }} info={info} />

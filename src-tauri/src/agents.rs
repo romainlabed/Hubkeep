@@ -7,6 +7,9 @@ use std::collections::HashMap;
 pub const AGENTS: &[&str] = &["claude", "codex", "antigravity"];
 const MAX_OUTPUT: usize = 20_000;
 
+/// Name under which the orchestrator knows Hubkeep's workspace tools.
+pub const CANVAS: &str = "canvas";
+
 /// Program to run in WSL.
 pub fn program(agent: &str) -> &'static str {
     match agent {
@@ -26,6 +29,7 @@ pub struct Start {
     pub effort: String,
     pub mode: String, // ask | edits | auto | plan | study (reads only, leaves no trace)
     pub probe: bool,  // only ask for the models and the limits, no conversation
+    pub tools_url: String, // the orchestrator's MCP server; it then only reads files
 }
 
 /// A file sent with a message.
@@ -321,6 +325,11 @@ impl Proto {
         } else {
             opt(if s.resume { "--resume" } else { "--session-id" }, &s.session);
         }
+        if !s.tools_url.is_empty() {
+            opt("--tools", "Read,Grep,Glob");
+            opt("--allowedTools", &format!("mcp__{CANVAS}"));
+            opt("--mcp-config", &json!({"mcpServers": {CANVAS: {"type": "http", "url": s.tools_url}}}).to_string());
+        }
         opt("--permission-mode", match s.mode.as_str() { "auto" => "auto", "plan" => "plan", _ => "manual" });
         if !s.model.is_empty() {
             opt("--model", &s.model);
@@ -330,6 +339,8 @@ impl Proto {
         }
         if s.mode == "study" {
             a.extend(["--strict-mcp-config".into(), "--no-session-persistence".into()]);
+        } else if !s.tools_url.is_empty() {
+            a.push("--strict-mcp-config".into());
         }
         a
     }
@@ -640,6 +651,10 @@ impl Proto {
                         if !s.model.is_empty() {
                             q["model"] = json!(s.model);
                         }
+                        if !s.tools_url.is_empty() {
+                            q["sandbox"] = json!("read-only");
+                            q["config"] = json!({"mcp_servers": {CANVAS: {"url": s.tools_url}}});
+                        }
                         let method = if s.resume { "thread/resume" } else { "thread/start" };
                         if s.resume {
                             q["threadId"] = json!(s.session);
@@ -747,7 +762,8 @@ impl Proto {
                     ("init" | "session" | "turn", Some(e)) => vec![self.done(Some(e))],
                     ("init", None) => {
                         let s = self.start.clone();
-                        let mut q = json!({"cwd": s.cwd, "mcpServers": []});
+                        let servers = if s.tools_url.is_empty() { json!([]) } else { json!([{"type": "http", "name": CANVAS, "url": s.tools_url, "headers": []}]) };
+                        let mut q = json!({"cwd": s.cwd, "mcpServers": servers});
                         if s.resume {
                             q["sessionId"] = json!(s.session);
                         }
@@ -793,7 +809,12 @@ impl Proto {
                     paths.extend(t["content"].as_array().into_iter().flatten().filter_map(|c| c["path"].as_str()).map(String::from));
                     paths.dedup();
                 }
-                vec![Out::Ask(Ask { id: v["id"].to_string(), kind: "permission", act, tool: data["tool"].as_str().unwrap_or("?").into(), detail: data["title"].as_str().unwrap_or("").into(), paths, questions: Value::Null, raw: v.clone() })]
+                // a tool of an MCP server comes as a command: name it as Claude does
+                let (act, tool) = match (&t["args"]["ServerName"], &t["args"]["ToolName"]) {
+                    (Value::String(server), Value::String(name)) if t["name"] == "call_mcp_tool" => ("other", format!("mcp__{server}__{name}")),
+                    _ => (act, data["tool"].as_str().unwrap_or("?").to_string()),
+                };
+                vec![Out::Ask(Ask { id: v["id"].to_string(), kind: "permission", act, tool, detail: data["title"].as_str().unwrap_or("").into(), paths, questions: Value::Null, raw: v.clone() })]
             }
             "session/update" => {
                 let u = &p["update"];
@@ -989,6 +1010,9 @@ mod tests {
         assert_eq!((a.act, a.detail.as_str()), ("command", "touch b.txt"));
         assert_eq!(p.answer(a, &Answer::default())["result"]["outcome"]["optionId"], "deny");
         assert_eq!(p.answer(a, &Answer { allow: true, ..Default::default() })["id"], "1");
+        let out = p.read(&json!({"method":"session/request_permission","id":"2","params":{"toolCall":{"name":"call_mcp_tool","kind":"execute","title":"MCP Tool add_module","args":{"ServerName":"canvas","ToolName":"add_module","Arguments":{}}},"options":[]}}));
+        let [Out::Ask(a)] = &out[..] else { panic!() };
+        assert_eq!((a.act, a.tool.as_str()), ("other", "mcp__canvas__add_module"));
         let models = antigravity_models("Fetching available models...\ngemini-helium-high\tGemini Helium (High)\ngemini-helium-low\tGemini Helium (Low)\n");
         assert_eq!(models, json!([{"value":"gemini-helium","name":"Gemini Helium","efforts":["low","high"]}]));
         let l = antigravity_limits(&json!({"command":{"data":{"groups":[{"buckets":[{"window":"weekly","remaining_fraction":0.9792,"reset_time":"2026-12-29T14:28:38Z","name":"Weekly"}]}]}}}));

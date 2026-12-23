@@ -14,7 +14,7 @@ import { QuotaTicker } from "./TopBar";
 import { ErrorLine, Spinner } from "./ui";
 import { useLang, useT } from "../lib/i18n";
 
-export type Page = { name: "dashboard" | "stats" | "projects" | "project" | "inbox" | "assistant" | "recaps" | "settings" | "chat"; projectId?: number; tab?: string; chatId?: number; agent?: AgentId; draft?: string }; // chat without an id: a new conversation, with `agent`
+export type Page = { name: "dashboard" | "stats" | "projects" | "project" | "inbox" | "assistant" | "recaps" | "settings" | "chat"; projectId?: number; tab?: string; chatId?: number; workspaceId?: number; moduleId?: number; agent?: AgentId; draft?: string }; // chat without an id: a new conversation, with `agent`
 
 export function TitleBar({ dash, bar, theme, onTheme, go }: { dash: Dashboard | null; bar: TopBar; theme: "light" | "dark"; onTheme: () => void; go: (p: Page) => void }) {
   const t = useT();
@@ -63,7 +63,7 @@ export function TitleBar({ dash, bar, theme, onTheme, go }: { dash: Dashboard | 
 }
 
 /** Two modes: the hub (projects, stats, tickets) and the conversations with the agents. */
-export function Sidebar({ page, go, onMode, dash, onCapture }: { page: Page; go: (p: Page) => void; onMode: (chat: boolean) => void; dash: Dashboard | null; onCapture: () => void }) {
+export function Sidebar({ page, mini, go, onMode, dash, onCapture }: { page: Page; mini?: boolean; go: (p: Page) => void; onMode: (chat: boolean) => void; dash: Dashboard | null; onCapture: () => void }) {
   const t = useT();
   const [version, setVersion] = useState("");
   useEffect(() => {
@@ -81,22 +81,22 @@ export function Sidebar({ page, go, onMode, dash, onCapture }: { page: Page; go:
   ];
   const current = page.name === "project" ? "projects" : page.name;
   return (
-    <nav className="sidebar">
+    <nav className={`sidebar ${mini ? "mini" : ""}`}>
       <div className="segmented side-modes">
-        <button className={chat ? "" : "on"} aria-pressed={!chat} onClick={() => chat && onMode(false)}><LayoutGrid size={15} /> Hub</button>
-        <button className={chat ? "on" : ""} aria-pressed={chat} onClick={() => !chat && onMode(true)}>
-          <MessagesSquare size={15} /> Chat
+        <button className={chat ? "" : "on"} aria-pressed={!chat} onClick={() => chat && onMode(false)} title="Hub"><LayoutGrid size={15} /> <span>Hub</span></button>
+        <button className={chat ? "on" : ""} aria-pressed={chat} onClick={() => !chat && onMode(true)} title="Chat">
+          <MessagesSquare size={15} /> <span>Chat</span>
           {!chat && waiting > 0 && <span className="side-dot" role="img" aria-label={t("waitingForYou")} title={t("waitingForYou")} />}
         </button>
       </div>
       {chat ? <ChatList convos={convos.data} dash={dash} current={page.chatId ?? null} go={go} /> : nav.map(([name, icon, label]) => (
-        <button key={name} className={`nav ${current === name ? "active" : ""}`} onClick={() => go({ name })}>
+        <button key={name} className={`nav ${current === name ? "active" : ""}`} title={mini ? label : undefined} onClick={() => go({ name })}>
           {icon}
           <span>{label}</span>
         </button>
       ))}
       {!chat && <div className="grow" />}
-      <button className="capture-btn" onClick={onCapture}>
+      <button className="capture-btn" onClick={onCapture} title={mini ? t("capture") : undefined}>
         <Plus size={18} />
         <span>{t("capture")}</span>
       </button>

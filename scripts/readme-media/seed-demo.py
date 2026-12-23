@@ -233,6 +233,37 @@ for project, agent, model, title, mins, unread, entries in CHATS:
     for i, (kind, data) in enumerate(entries):
         c.execute("INSERT INTO conversation_entries (conversation_id, key, kind, data, at) VALUES (?,?,?,?,?)", (cid, f"demo:{i}", kind, json.dumps(data).replace("{cwd}", cwd), ago(minutes=mins)))
 
+# Orbitly's workspace, as its orchestrator built it
+cid = lambda title: c.execute("SELECT id FROM conversations WHERE title = ?", (title,)).fetchone()[0]
+c.execute("INSERT INTO workspaces (project_id, name, created_at) VALUES (?, 'Dev', ?), (?, 'Release', ?)", (pids["Orbitly"], ago(days=6), pids["Orbitly"], ago(days=2)))
+space = c.execute("SELECT id FROM workspaces WHERE name = 'Dev'").fetchone()[0]
+usage = lambda metric, group: {"source": "usage", "metric": metric, "group_by": group, "days": 30}
+for z, (kind, title, x, y, w, h, config) in enumerate([
+    ("scene", "Release 1.4", -24, -24, 1636, 748, {}),
+    ("scene", "Review", 1660, -24, 608, 748, {}),
+    ("chat", "", 0, 0, 640, 700, {"conversation_id": cid("Retry failed check-ins")}),
+    ("agents", "", 664, 0, 420, 380, {}),
+    ("note", "This week", 664, 404, 420, 296, {"text": "## This week\n\n- [x] Streak heatmap\n- [ ] Offline queue\n- [ ] Reminder fired twice\n\n> Beta testers get the build on **Friday**."}),
+    ("blocks", "Progress", 1108, 0, 480, 700, {"blocks": [
+        {"type": "stat", "title": "Sessions", "hint": "last 30 days", "query": {"source": "sessions", "days": 30}},
+        {"type": "stat", "title": "API-equivalent cost", "hint": "last 30 days", "query": usage("cost", "day")},
+        {"type": "progress", "title": "Release 1.4", "value": 7, "max": 10, "unit": "tickets"},
+        {"type": "time", "title": "Cost per day", "query": usage("cost", "day")},
+        {"type": "donut", "title": "Output by model", "query": usage("output", "model")}]}),
+    ("chat", "", 1684, 0, 560, 700, {"conversation_id": cid("Review the heatmap colors")}),
+]):
+    c.execute("INSERT INTO modules (workspace_id, kind, title, x, y, w, h, z, config) VALUES (?,?,?,?,?,?,?,?,?)", (space, kind, title, x, y, w, h, z, json.dumps(config)))
+c.execute("INSERT INTO conversations (project_id, agent, title, renamed, cwd, branch, started, model, effort, mode, unread, context, context_window, created_at, updated_at, role) VALUES (?,'claude','Orchestrator',1,?,'main',1,'opus','medium','edits',0,21000,1000000,?,?,'orchestrator')",
+          (pids["Orbitly"], f"{root}/Orbitly", ago(minutes=9), ago(minutes=8)))
+boss = cid("Orchestrator")
+for i, (kind, data) in enumerate([
+    ("user", {"text": "Follow release 1.4: progress, cost per day and output by model. Then get someone to check the heatmap contrast.", "files": []}),
+    tool("mcp__canvas__add_module", "other", "blocks Progress"),
+    tool("mcp__canvas__start_agent", "other", "codex on review/heatmap-contrast"),
+    ("text", {"text": "Done.\n\n- **Progress** follows the tickets, the cost and the models, live\n- **Codex** checks the heatmap contrast on its own branch, in the **Review** scene"}),
+]):
+    c.execute("INSERT INTO conversation_entries (conversation_id, key, kind, data, at) VALUES (?,?,?,?,?)", (boss, f"demo:{i}", kind, json.dumps(data), ago(minutes=8)))
+
 c.execute("INSERT INTO recaps (period, content, at) VALUES (?,?,?)", ("daily", """## Yesterday
 
 - **Orbitly**: streak heatmap shipped, offline queue started.

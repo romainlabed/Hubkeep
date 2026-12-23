@@ -53,6 +53,7 @@ export type Settings = {
   stale_minutes: number;
   chat_mode: ChatMode;
   chat_in_app: boolean;
+  orchestrator_max_agents: number;
   assistant_agent: AgentId;
   assistant_model: string;
   assistant_effort: string;
@@ -218,6 +219,7 @@ export type Conversation = {
   mode: ChatMode;
   state: "idle" | "working" | "waiting" | "error";
   unread: number;
+  role: "" | "orchestrator";
   archived: number;
   context: number | null;
   context_window: number | null;
@@ -271,6 +273,27 @@ export type Integration = {
   version: string;
 };
 
+export type ModuleKind = "chat" | "terminal" | "agents" | "backlog" | "chart" | "info" | "note" | "blocks" | "html" | "scene";
+/** Live data of a project, see `query` in workspace.rs. */
+export type Query = { source: string; group_by?: string; metric?: string; filter?: Record<string, unknown>; days?: number; limit?: number };
+export type Row = Record<string, unknown>;
+export type Block = { type: string; title?: string; query?: Query; rows?: Row[]; value?: number | string; max?: number; unit?: string; hint?: string; text?: string; items?: string[]; columns?: string[] };
+export type ModuleConfig = {
+  conversation_id?: number | null; agent?: AgentId; draft?: string | null; // chat
+  program?: AgentId | "shell"; session?: string | null; // terminal
+  columns?: Item["status"][]; // backlog
+  type?: "time" | "models" | "tools" | "calendar"; metric?: "cost" | "tokens" | "work_ms" | "sessions" | "turns"; days?: number; // chart
+  show?: "readme" | "git" | "events"; // info
+  text?: string; // note
+  order?: number; // scene: its place in the list
+  blocks?: Block[]; // blocks
+  html?: string; queries?: Record<string, Query>; // html
+};
+export type CanvasModule = { id: number; kind: ModuleKind; title: string; x: number; y: number; w: number; h: number; z: number; config: ModuleConfig };
+export type Workspace = { id: number; name: string; modules: CanvasModule[] };
+export type Template = { id: number; name: string; is_default: number; modules: number };
+export type ModulePatch = Partial<Pick<CanvasModule, "title" | "x" | "y" | "w" | "h">> & { front?: boolean; config?: ModuleConfig };
+
 export const api = {
   getSettings: () => invoke<Settings>("get_settings"),
   itemComments: (id: number) => invoke<Comment[]>("item_comments", { id }),
@@ -304,10 +327,30 @@ export const api = {
   interruptConversation: (id: number) => invoke<boolean>("interrupt_conversation", { id }),
   updateConversation: (id: number, patch: { title?: string; archived?: boolean; model?: string; effort?: string; mode?: ChatMode }) => invoke<void>("update_conversation", { id, patch }),
   deleteConversation: (id: number) => invoke<void>("delete_conversation", { id }),
-  viewConversation: (id: number | null) => invoke<void>("view_conversation", { id }),
+  viewConversations: (ids: number[]) => invoke<void>("view_conversations", { ids }),
   adoptSession: (id: string) => invoke<number>("adopt_session", { id }),
   agentsInfo: () => invoke<AgentInfo[]>("agents_info"),
   refreshAgents: () => invoke<void>("refresh_agents"),
+  listWorkspaces: (project: number) => invoke<Workspace[]>("list_workspaces", { project }),
+  showWorkspace: (project: number, id: number) => invoke<void>("show_workspace", { project, id }),
+  createWorkspace: (project: number, name: string, template: number | null) => invoke<number>("create_workspace", { project, name, template }),
+  renameWorkspace: (id: number, name: string) => invoke<void>("rename_workspace", { id, name }),
+  deleteWorkspace: (id: number) => invoke<void>("delete_workspace", { id }),
+  addModule: (workspace: number, module: { kind: ModuleKind; near?: [number, number] } & ModulePatch) => invoke<number>("add_module", { workspace, module }),
+  updateModule: (id: number, patch: ModulePatch) => invoke<void>("update_module", { id, patch }),
+  deleteModule: (id: number) => invoke<void>("delete_module", { id }),
+  queryData: (project: number, query: Query) => invoke<Row[]>("query_data", { project, query }),
+  listTemplates: () => invoke<Template[]>("list_templates"),
+  saveTemplate: (workspace: number, name: string) => invoke<number>("save_template", { workspace, name }),
+  defaultTemplate: (id: number | null) => invoke<void>("default_template", { id }),
+  deleteTemplate: (id: number) => invoke<void>("delete_template", { id }),
+  orchestrator: (project: number) => invoke<{ conversation_id: number | null; working: number; log: { id: number; detail: string; at: string }[] }>("orchestrator", { project }),
+  startOrchestrator: (n: { project: number; agent: AgentId; model: string; effort: string; text: string; files: Upload[] }) => invoke<number>("start_orchestrator", n),
+  stopOrchestrator: (project: number) => invoke<void>("stop_orchestrator", { project }),
+  openTerminal: (module: number, cols: number, rows: number) => invoke<{ data: string; end: number }>("open_terminal", { module, cols, rows }),
+  writeTerminal: (module: number, data: string) => invoke<void>("write_terminal", { module, data }),
+  resizeTerminal: (module: number, cols: number, rows: number) => invoke<void>("resize_terminal", { module, cols, rows }),
+  closeTerminal: (module: number) => invoke<void>("close_terminal", { module }),
   quitApp: () => invoke<void>("quit_app"),
   sessionUsage: (id: string) => invoke<SessionUsage | null>("session_usage", { id }),
   deleteSession: (id: string) => invoke<void>("delete_session", { id }),

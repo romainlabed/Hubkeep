@@ -9,6 +9,7 @@ mod integration;
 mod launcher;
 mod mcp;
 mod paths;
+mod pty;
 mod runs;
 mod scheduler;
 mod server;
@@ -18,6 +19,7 @@ mod toast;
 mod tools;
 mod usage;
 mod winctl;
+mod workspace;
 
 use rusqlite::Connection;
 use settings::Settings;
@@ -47,6 +49,7 @@ pub struct AppState {
     pub runs_wake: tokio::sync::Notify, // a run was queued for the assistant
     pub asked: Mutex<HashSet<String>>,  // sessions whose question was already announced
     pub convos: convo::Convos,
+    pub ptys: pty::Ptys,
 }
 
 impl AppState {
@@ -151,7 +154,8 @@ pub fn apply_shortcuts(app: &AppHandle, s: &Settings) -> Vec<String> {
 
 /// Quit, after asking when an agent would be stopped in the middle of its work.
 fn ask_quit(app: &AppHandle) {
-    let busy = convo::busy(&app.state::<Shared>().db.lock().unwrap());
+    let state = app.state::<Shared>();
+    let busy = convo::busy(&state.db.lock().unwrap()) + pty::busy(&state);
     if busy == 0 {
         return app.exit(0);
     }
@@ -212,6 +216,7 @@ pub fn run() {
                 runs_wake: tokio::sync::Notify::new(),
                 asked: Mutex::new(HashSet::new()),
                 convos: convo::Convos::default(),
+                ptys: pty::Ptys::default(),
             });
             app.manage(state.clone());
 
@@ -328,17 +333,38 @@ pub fn run() {
             commands::interrupt_conversation,
             commands::update_conversation,
             commands::delete_conversation,
-            commands::view_conversation,
+            commands::view_conversations,
             commands::adopt_session,
             commands::agents_info,
             commands::refresh_agents,
             commands::item_prompt,
             commands::quit_app,
+            commands::list_workspaces,
+            commands::show_workspace,
+            commands::create_workspace,
+            commands::rename_workspace,
+            commands::delete_workspace,
+            commands::add_module,
+            commands::update_module,
+            commands::delete_module,
+            commands::query_data,
+            commands::list_templates,
+            commands::save_template,
+            commands::default_template,
+            commands::delete_template,
+            commands::orchestrator,
+            commands::start_orchestrator,
+            commands::stop_orchestrator,
+            commands::open_terminal,
+            commands::write_terminal,
+            commands::resize_terminal,
+            commands::close_terminal,
         ])
         .build(tauri::generate_context!())
         .expect("error while running Hubkeep")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
+                pty::shutdown(app.state::<Shared>().inner());
                 convo::shutdown(app.state::<Shared>().inner());
             }
         });

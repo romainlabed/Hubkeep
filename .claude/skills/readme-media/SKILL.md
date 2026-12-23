@@ -21,6 +21,10 @@ Consigne de l'utilisateur : README joli, en anglais, avec des animations de l'ap
 
 ## Pièges
 
+- Refaire seulement certains médias : `ONLY=tour,workspace` (depuis WSL : `WSLENV=ONLY ONLY=… node.exe hk-record.mjs …`). Compter ~35 s par clip et autant pour la conversion.
+- Un projet s'ouvre sur son espace (canvas) et la barre latérale n'y montre que des icônes : chercher ses boutons par `textContent`, pas `innerText`, et cliquer sur « Overview » avant de montrer la fiche.
+- L'espace d'Orbitly et la conversation de son orchestrateur viennent de `seed-demo.py`. Pas de module Terminal dans la démo : il lancerait le vrai shell de l'utilisateur.
+
 - Ports : 40823 peut être pris ; 51234 marche (vérifié le 2026-12-22). Prendre un dossier neuf (`%TEMP%\hubkeep-demo2`) si `hubkeep-demo` existe déjà.
 - **Vérifier que les quotas affichés sont ceux de la démo** (Claude 34 % / 21 %) dans toutes les images, et que `limits` dans `agent_info` n'a pas changé après l'enregistrement : sans `defaults` dans `agent_info`, « Nouvelle conversation » lisait les vraies limites (arrivé le 2026-12-22, corrigé dans `seed-demo.py`).
 - Enregistrer dans l'heure qui suit le seed : au-delà, l'écran « Nouvelle conversation » interroge les vraies IA et montrerait les vraies limites d'abonnement de l'utilisateur.

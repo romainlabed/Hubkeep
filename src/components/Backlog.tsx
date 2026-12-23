@@ -8,7 +8,7 @@ import { nav } from "../lib/nav";
 import { useLang, useT, type Key } from "../lib/i18n";
 import { RichMarkdown } from "./Readme";
 import { FileDropZone } from "./Capture";
-import { Select } from "./controls";
+import { ask, Select } from "./controls";
 import { ErrorLine, Modal, projectHue, Spinner } from "./ui";
 
 export const KIND_ICON: Record<Item["kind"], ReactElement> = {
@@ -205,7 +205,7 @@ export function ItemModal({ item, projectId, initialStatus, known = [], onClose 
       footer={
         <>
           {item && (
-            <button className="btn ghost danger" onClick={() => confirm(t("confirmDelete")) && run(async () => { await api.deleteItem(item.id); onClose(); })}>
+            <button className="btn ghost danger" onClick={async () => (await ask(t("confirmDelete"))) && run(async () => { await api.deleteItem(item.id); onClose(); })}>
               <Trash2 size={15} /> {t("delete")}
             </button>
           )}
@@ -215,7 +215,7 @@ export function ItemModal({ item, projectId, initialStatus, known = [], onClose 
               if (!nav.inApp) return api.launchItem(item.id);
               const p = await api.itemPrompt(item.id);
               onClose();
-              nav.go({ name: "chat", projectId: p.project_id ?? undefined, draft: p.prompt });
+              nav.chat({ name: "chat", projectId: p.project_id ?? undefined, draft: p.prompt });
             })}>
               <Play size={15} /> {t("launchAgent")}
             </button>

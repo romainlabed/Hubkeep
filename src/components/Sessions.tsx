@@ -6,16 +6,16 @@ import { useAction } from "../lib/hooks";
 import { useLang, useT, type Key } from "../lib/i18n";
 import { nav } from "../lib/nav";
 import { AgentMark } from "../lib/agents";
-import { toast } from "./controls";
+import { ask, toast } from "./controls";
 import { SessionDetails } from "./SessionDetails";
 import { ErrorLine, Markdown, Spinner, StateBadge } from "./ui";
 
 /** Show the agent where it runs: its conversation in the app, or its terminal. A closed session is resumed. */
 export async function openTerminal(s: Session, t: (k: Key) => string) {
-  if (s.conversation_id) return nav.go({ name: "chat", chatId: s.conversation_id });
+  if (s.conversation_id) return nav.chat({ name: "chat", chatId: s.conversation_id });
   if (s.state === "ended" && nav.inApp) {
     const id = await api.adoptSession(s.id).catch((e) => (String(e) === "session_live" ? null : void toast(String(e), true)));
-    if (id) return nav.go({ name: "chat", chatId: id });
+    if (id) return nav.chat({ name: "chat", chatId: id });
     if (id === undefined) return;
   }
   const r = await api.resumeSession(s.id).catch((e) => void toast(String(e), true));
@@ -86,7 +86,7 @@ export function SessionCard({ s, onProject, full }: { s: Session; onProject?: ()
         <div className="row gap">
           {full && (
             <>
-              <button className="icon-btn" title={t("delete")} onClick={() => confirm(t("confirmDelete")) && run(() => api.deleteSession(s.id))}>
+              <button className="icon-btn" title={t("delete")} onClick={async () => (await ask(t("confirmDelete"))) && run(() => api.deleteSession(s.id))}>
                 <Trash2 size={14} />
               </button>
               <button className="btn small ghost" disabled={busy} onClick={() => run(() => api.summarizeSession(s.id))}>

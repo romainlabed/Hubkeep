@@ -9,6 +9,7 @@ import { Heatmap } from "./charts";
 
 export const dayKey = (d: Date) => d.toLocaleDateString("sv"); // YYYY-MM-DD, local
 export const toDate = (day: string) => new Date(`${day}T12:00:00`);
+export const shortDay = (day: string, lang: string) => toDate(day).toLocaleDateString(lang, { day: "numeric", month: "short" });
 export const addDays = (day: string, n: number) => {
   const d = toDate(day);
   d.setDate(d.getDate() + n);

@@ -1,5 +1,5 @@
 //! Tauri commands called by the UI. Errors are returned as strings for display.
-use crate::{agents, assistant, convo, db, health, integration, launcher, runs, settings::Settings, toast, tools, usage, Shared};
+use crate::{agents, assistant, convo, db, health, integration, launcher, pty, runs, settings::Settings, toast, tools, usage, workspace, Shared};
 use base64::Engine;
 use serde_json::{json, Value};
 use tauri::State;
@@ -181,6 +181,7 @@ pub fn delete_project(state: State<Shared>, id: i64) -> R<()> {
     for f in files {
         let _ = std::fs::remove_file(f["path"].as_str().unwrap_or(""));
     }
+    pty::prune(&state);
     state.emit_changed();
     Ok(())
 }
@@ -519,7 +520,7 @@ fn uploads(files: Vec<Upload>) -> Vec<convo::Upload> {
 pub async fn create_conversation(state: State<'_, Shared>, new: NewConversation) -> R<i64> {
     let s = state.inner().clone();
     tokio::task::spawn_blocking(move || {
-        let id = convo::create(&s, convo::New { project: new.project_id, agent: new.agent, model: new.model, effort: new.effort, mode: new.mode, branch: new.branch })?;
+        let id = convo::create(&s, convo::New { project: new.project_id, agent: new.agent, model: new.model, effort: new.effort, mode: new.mode, branch: new.branch, role: "", parent: None })?;
         if let Err(err) = convo::send(&s, id, new.text, uploads(new.files)) {
             let _ = convo::delete(&s, id);
             return Err(err);
@@ -559,8 +560,8 @@ pub fn delete_conversation(state: State<Shared>, id: i64) -> R<()> {
 }
 
 #[tauri::command]
-pub fn view_conversation(state: State<Shared>, id: Option<i64>) {
-    convo::view(&state, id);
+pub fn view_conversations(state: State<Shared>, ids: Vec<i64>) {
+    convo::view(&state, ids);
 }
 
 #[tauri::command]
@@ -591,4 +592,135 @@ pub fn item_prompt(state: State<Shared>, id: i64) -> R<Value> {
 #[tauri::command]
 pub fn quit_app(state: State<Shared>) {
     state.app.exit(0);
+}
+
+// ---------------------------------------------------------------- workspaces
+
+/// Run on the database, then tell the page.
+fn change<T>(state: &Shared, f: impl FnOnce(&rusqlite::Connection) -> anyhow::Result<T>) -> R<T> {
+    let done = f(&state.db.lock().unwrap()).map_err(e)?;
+    state.emit_changed();
+    Ok(done)
+}
+
+#[tauri::command]
+pub fn list_workspaces(state: State<Shared>, project: i64) -> R<Vec<Value>> {
+    workspace::list(&state.db.lock().unwrap(), project).map_err(e)
+}
+
+/// The workspace on screen: where the orchestrator works unless told otherwise.
+#[tauri::command]
+pub fn show_workspace(state: State<Shared>, project: i64, id: i64) {
+    state.convos.canvas.lock().unwrap().insert(project, id);
+}
+
+#[tauri::command]
+pub fn create_workspace(state: State<Shared>, project: i64, name: String, template: Option<i64>) -> R<i64> {
+    change(&state, |c| workspace::create(c, project, &name, template, false))
+}
+
+#[tauri::command]
+pub fn rename_workspace(state: State<Shared>, id: i64, name: String) -> R<()> {
+    change(&state, |c| Ok(c.execute("UPDATE workspaces SET name = ?1 WHERE id = ?2 AND ?1 != ''", (name.trim(), id)).map(|_| ())?))
+}
+
+#[tauri::command]
+pub fn delete_workspace(state: State<Shared>, id: i64) -> R<()> {
+    change(&state, |c| Ok(c.execute("DELETE FROM workspaces WHERE id = ?1", [id]).map(|_| ())?))?;
+    pty::prune(&state);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn add_module(state: State<Shared>, workspace: i64, module: Value) -> R<i64> {
+    change(&state, |c| workspace::add_module(c, workspace, &module))
+}
+
+#[tauri::command]
+pub fn update_module(state: State<Shared>, id: i64, patch: Value) -> R<()> {
+    change(&state, |c| workspace::update_module(c, id, &patch))
+}
+
+#[tauri::command]
+pub fn delete_module(state: State<Shared>, id: i64) -> R<()> {
+    change(&state, |c| Ok(c.execute("DELETE FROM modules WHERE id = ?1", [id]).map(|_| ())?))?;
+    pty::prune(&state);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn query_data(state: State<Shared>, project: i64, query: Value) -> R<Vec<Value>> {
+    workspace::query(&state.db.lock().unwrap(), project, &query).map_err(e)
+}
+
+#[tauri::command]
+pub fn list_templates(state: State<Shared>) -> R<Vec<Value>> {
+    workspace::templates(&state.db.lock().unwrap()).map_err(e)
+}
+
+#[tauri::command]
+pub fn save_template(state: State<Shared>, workspace: i64, name: String) -> R<i64> {
+    change(&state, |c| workspace::save_template(c, workspace, &name))
+}
+
+/// Projects opened for the first time start from this template; None: from Hubkeep's own layout.
+#[tauri::command]
+pub fn default_template(state: State<Shared>, id: Option<i64>) -> R<()> {
+    change(&state, |c| Ok(c.execute("UPDATE templates SET is_default = (id IS ?1)", [id]).map(|_| ())?))
+}
+
+#[tauri::command]
+pub fn delete_template(state: State<Shared>, id: i64) -> R<()> {
+    change(&state, |c| Ok(c.execute("DELETE FROM templates WHERE id = ?1", [id]).map(|_| ())?))
+}
+
+#[tauri::command]
+pub fn orchestrator(state: State<Shared>, project: i64) -> R<Value> {
+    workspace::orchestrator(&state.db.lock().unwrap(), project).map_err(e)
+}
+
+/// A new conversation with the orchestrator, which replaces the one before.
+#[tauri::command]
+pub async fn start_orchestrator(state: State<'_, Shared>, project: i64, agent: String, model: String, effort: String, text: String, files: Vec<Upload>) -> R<i64> {
+    let s = state.inner().clone();
+    tokio::task::spawn_blocking(move || {
+        let id = convo::create(&s, convo::New { project: Some(project), agent, model, effort, mode: "ask".into(), branch: None, role: "orchestrator", parent: None })?;
+        if let Err(err) = convo::send(&s, id, text, uploads(files)) {
+            let _ = convo::delete(&s, id);
+            return Err(err);
+        }
+        Ok(id)
+    })
+    .await
+    .map_err(e)?
+    .map_err(e)
+}
+
+#[tauri::command]
+pub async fn stop_orchestrator(state: State<'_, Shared>, project: i64) -> R<()> {
+    let s = state.inner().clone();
+    tokio::task::spawn_blocking(move || workspace::stop_all(&s, project)).await.map_err(e)?.map_err(e)
+}
+
+/// Show a terminal module, starting its program if it does not run: what it wrote so far, and where that ends.
+#[tauri::command]
+pub async fn open_terminal(state: State<'_, Shared>, module: i64, cols: u16, rows: u16) -> R<Value> {
+    let s = state.inner().clone();
+    tokio::task::spawn_blocking(move || pty::open(&s, module, cols, rows)).await.map_err(e)?.map_err(e)
+}
+
+#[tauri::command]
+pub async fn write_terminal(state: State<'_, Shared>, module: i64, data: String) -> R<()> {
+    let s = state.inner().clone();
+    tokio::task::spawn_blocking(move || pty::write(&s, module, &data)).await.map_err(e)?.map_err(e)
+}
+
+#[tauri::command]
+pub fn resize_terminal(state: State<Shared>, module: i64, cols: u16, rows: u16) {
+    pty::resize(&state, module, cols, rows);
+}
+
+#[tauri::command]
+pub fn close_terminal(state: State<Shared>, module: i64) {
+    pty::close(&state, module);
 }
