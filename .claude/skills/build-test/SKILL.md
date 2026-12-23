@@ -112,6 +112,9 @@ Architecture : `agents.rs` ne fait que traduire (testable avec des messages enre
 - De bout en bout, sur l'instance isolée lancée avec `--remote-debugging-port=9226`, port 51234, et un petit dépôt Git jetable enregistré comme projet : copier `scripts/workspace-smoke.mjs` dans `%TEMP%`, puis `node.exe workspace-smoke.mjs <id projet> none` (~20 s : glisser, isolation d'un module HTML, terminal, templates) ou `… <id projet> claude,codex,antigravity` (~20 s de plus par agent, modèles économiques, sur les abonnements de l'utilisateur).
 - L'app Hubkeep de l'utilisateur, si elle tourne, enregistre le dépôt jetable comme projet à cause des hooks de Claude : lui dire lequel supprimer.
 - Ne jamais lancer le test pendant qu'une compilation a échoué : il tournerait sur l'ancien binaire.
+- Plusieurs agents partagent `/tmp` : jamais de script sous un nom générique (`/tmp/hk-edit.py`). Un agent a exécuté le script d'un autre, qui a modifié le mauvais worktree (2026-12-23). Utiliser le scratchpad de sa session ou `mktemp`, et des chemins absolus dans les scripts d'édition.
+- Souris dans les terminaux zoomés (`TerminalView.tsx`, `unzoom`) : le test ci-dessus vérifie une sélection dézoomée. Pièges d'un test CDP : xterm ajoute à une sélection d'une ligne un bloc `.xterm-selection > div` de hauteur nulle ; ne pas lire le presse-papiers (`navigator.clipboard.readText` bloque), remplacer `writeText` dans la page ; `printf '\e[?1000h\e[?1006h'; cat -v` montre la cellule reçue par une application qui capte la souris.
+- Agent dans un terminal sur un dossier jetable : la demande de confiance de Claude Code propose « No » par défaut (flèche bas puis Entrée).
 
 Pièges vérifiés :
 - **ConPTY demande la position du curseur (`ESC[6n`) et attend la réponse** avant de lancer le programme : `pty.rs` répond lui-même, sinon un terminal ouvert sans page affichée reste vide.
