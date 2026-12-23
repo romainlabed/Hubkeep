@@ -44,6 +44,17 @@ Everything stays on your machine: a local SQLite database and a local server on 
 
 <table>
 <tr>
+<td width="50%" valign="top">
+
+### A workspace per project
+Open a project on an infinite canvas: agent chats, real terminals, backlog, charts, README and notes, side by side. Drag them, resize them one by one or together, zoom out to see everything. Group them into **scenes** (a dashboard, a review…) and jump from one to the next. Keep several workspaces per project, and save any of them as a template for the next one.
+
+Then ask the **orchestrator** at the bottom: it adds the modules and scenes you describe, on live data, and runs agents for you, each in its own worktree. It acts without asking first, so everything it does is in its journal, and one button stops it with all its agents.
+
+</td>
+<td width="50%"><img src="docs/media/workspace.gif" alt="A project's workspace: moving a module, then the orchestrator that built it"></td>
+</tr>
+<tr>
 <td width="50%"><img src="docs/media/chat.gif" alt="A conversation with Claude in Hubkeep: actions, a diff and the test results"></td>
 <td width="50%" valign="top">
 
@@ -156,6 +167,7 @@ flowchart LR
 2. **MCP lets agents act.** `POST /mcp` is an MCP server (streamable HTTP). Agents use it to report their task, read the backlog, claim and comment on tickets, and message you. You choose which tools they get.
 3. **The assistant only reads.** For each ticket Hubkeep starts the tool you chose in the project's folder, hidden, with reading as its only permission. It answers with the ticket and its plan, and Hubkeep writes them itself.
 4. **Chat runs the official command-line tools.** Hubkeep starts `claude`, `codex` and `agy` in WSL, hidden, with the account you signed in with there. It never reads or stores their credentials, and conversations use your own plan as they would in a terminal. Quitting Hubkeep stops them (it asks first when one is at work); send a message to carry on later.
+5. **The orchestrator has its own tools.** Only its conversation gets them, through a separate local MCP address: modules, data queries, agents. It can read the project but not change its files; the agents it starts can, in their own worktree, and cannot start others. **Settings → Agents** limits how many work at once (3 by default). A module it writes in HTML runs in an isolated frame, without the network, the app or your files: it only receives the data it asked for.
 
 Agents usually run in WSL. With WSL `networkingMode=mirrored` (in `%UserProfile%\.wslconfig`), `127.0.0.1` reaches Windows directly.
 
@@ -203,7 +215,7 @@ Each tool has its own switch in **Settings → MCP server**, with *Allow all* an
 
 ## Settings
 
-Everything is configurable and saves on its own: theme, accent color, language (English, French), density and text size; the colors of the agents, what the title bar and the dashboard show and how often the quotas are read; start with Windows and minimize to tray; the two quick-capture shortcuts; when the assistant triages the inbox; project roots and grouping folders; what agents may do in a new conversation, and whether they open in the app or in Windows Terminal; the terminal commands used to resume a session or launch an agent from a ticket; the tool, model and effort of the assistant; which notifications fire; recap schedule and health refresh; automatic updates.
+Everything is configurable and saves on its own: theme, accent color, language (English, French), density and text size; the colors of the agents, what the title bar and the dashboard show and how often the quotas are read; start with Windows and minimize to tray; the two quick-capture shortcuts; when the assistant triages the inbox; project roots and grouping folders; what agents may do in a new conversation, whether they open in the app or in Windows Terminal, and how many the orchestrator may run at once; the terminal commands used to resume a session or launch an agent from a ticket; the tool, model and effort of the assistant; which notifications fire; recap schedule and health refresh; automatic updates.
 
 ## Your data
 
@@ -220,7 +232,7 @@ Requirements: Windows, Rust (MSVC toolchain), Node 24, WebView2.
 ```powershell
 npm install
 npm run tauri dev      # run the app
-npm run check          # typecheck + Rust tests
+npm run check          # typecheck + canvas and Rust tests
 npm run tauri build    # build the installer
 ```
 

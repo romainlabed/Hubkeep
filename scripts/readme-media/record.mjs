@@ -1,5 +1,6 @@
 // Records README clips (CDP screencast frames) and stills from a Hubkeep debug instance on DevTools port 9224.
 // usage: node record.mjs <out dir> <demo path prefix to hide>
+// ONLY=tour,workspace records just those clips and stills.
 // Each clip goes to <out>/<name>/NNNN.jpg + frames.txt (ffmpeg concat list); stills go to <out>/<name>.png. make-gifs.sh turns them into GIFs.
 import { mkdirSync, writeFileSync } from "node:fs";
 const [out, hidePrefix = "/nothing"] = process.argv.slice(2);
@@ -54,10 +55,13 @@ async function hover(expr, ms = 700) {
 }
 async function type(text, delay = 45) { for (const ch of text) { await send("Input.insertText", { text: ch }); await sleep(delay); } }
 const byText = (sel, text) => `[...document.querySelectorAll(${JSON.stringify(sel)})].find((e) => e.innerText.includes(${JSON.stringify(text)}))`;
-const nav = (label) => click(byText(".sidebar button, .sidebar .nav", label), { pause: 900 });
+// textContent: the labels are hidden while a workspace is open
+const nav = (label) => click(byText(".sidebar button, .sidebar .nav", label).replace("innerText", "textContent"), { pause: 900 });
 const theme = (t) => ev(`document.documentElement.dataset.theme = '${t}'`);
 
+const only = process.env.ONLY?.split(",");
 async function clip(name, fn) {
+  if (only && !only.includes(name)) return;
   const dir = `${out}/${name}`; mkdirSync(dir, { recursive: true });
   const frames = [];
   onFrame = (p) => { const f = `${String(frames.length).padStart(4, "0")}.jpg`; writeFileSync(`${dir}/${f}`, Buffer.from(p.data, "base64")); frames.push({ f, t: p.metadata.timestamp }); };
@@ -70,8 +74,9 @@ async function clip(name, fn) {
   writeFileSync(`${dir}/frames.txt`, list);
   console.log(name, frames.length, "frames");
 }
-async function still(name) { await ev(`document.getElementById('demo-cursor').style.opacity = 0`); await sleep(500); const s = await send("Page.captureScreenshot", { format: "png" }); writeFileSync(`${out}/${name}.png`, Buffer.from(s.result.data, "base64")); await ev(`document.getElementById('demo-cursor').style.opacity = 1`); console.log(name); }
+async function still(name) { if (only && !only.includes(name)) return; await ev(`document.getElementById('demo-cursor').style.opacity = 0`); await sleep(500); const s = await send("Page.captureScreenshot", { format: "png" }); writeFileSync(`${out}/${name}.png`, Buffer.from(s.result.data, "base64")); await ev(`document.getElementById('demo-cursor').style.opacity = 1`); console.log(name); }
 
+await ev(`Object.keys(localStorage).filter((k) => k.startsWith('hubkeep.view.')).forEach((k) => localStorage.removeItem(k))`); // views of an earlier recording
 // the app reopens on its last mode and conversation: start from a new conversation, then the hub
 await ev(`document.querySelector('.side-modes button:last-child').click()`); await sleep(600);
 await ev(`document.querySelector('.new-chat').click()`); await sleep(600);
@@ -84,7 +89,8 @@ for (const t of ["dark", "light"]) {
 }
 await theme("dark");
 await nav("Projects"); await still("projects");
-await click(byText(".project-card", "Orbitly"), { pause: 1200 }); await still("project-overview");
+await click(byText(".project-card", "Orbitly"), { pause: 2500 }); await still("workspace");
+await click(byText(".tabs button", "Overview"), { pause: 1200 }); await still("project-overview");
 await click(byText(".tabs button", "Backlog"), { pause: 900 });
 await still("backlog");
 await click(byText(".tabs button", "Events"), { pause: 1000 }); await still("events");
@@ -95,7 +101,8 @@ await clip("tour", async () => {
   await hover(`document.querySelectorAll('.tile.metric')[1]`, 900);
   await nav("Projects");
   await hover(byText(".project-card", "Ledgerline"), 600);
-  await click(byText(".project-card", "Orbitly"), { pause: 1400 });
+  await click(byText(".project-card", "Orbitly"), { pause: 2600 });
+  await click(byText(".tabs button", "Overview"), { pause: 1400 });
   await ev(`document.querySelector('.main').scrollBy({ top: 260, behavior: 'smooth' })`); await sleep(1000);
   await ev(`document.querySelector('.main').scrollTo({ top: 0, behavior: 'smooth' })`); await sleep(700);
   await click(byText(".tabs button", "Backlog"), { pause: 1000 });
@@ -104,8 +111,33 @@ await clip("tour", async () => {
   await click(`document.querySelector('.modal-head .icon-btn')`, { pause: 700 });
 });
 
+const drag = async (expr, dx, dy) => { // a real one, with the fake cursor over it
+  const p = await ev(`(() => { const r = (${expr}).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+  const at = async (type, x, y) => { await ev(`(() => { const c = document.getElementById('demo-cursor'); c.style.transition = 'none'; c.style.transform = 'translate(${x - 4}px, ${y - 3}px)'; })()`); await send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 }); };
+  await hover(expr, 200);
+  await at("mousePressed", p.x, p.y);
+  for (let i = 1; i <= 24; i++) { await at("mouseMoved", p.x + (dx * i) / 24, p.y + (dy * i) / 24); await sleep(28); }
+  await at("mouseReleased", p.x + dx, p.y + dy);
+  await ev(`document.getElementById('demo-cursor').style.transition = ''`);
+};
+await nav("Projects"); await click(byText(".project-card", "Orbitly"), { pause: 2000 });
+await clip("workspace", async () => {
+  await drag(`document.querySelector('.module.kind-note > header')`, 60, 45); await sleep(500);
+  await drag(`document.querySelector('.module.kind-note > header')`, -60, -45); await sleep(500);
+  await click(`document.querySelector('.orch-title')`, { pause: 1900 });
+  await click(`document.querySelector('.orch-title')`, { pause: 500 });
+  await hover(`document.querySelector('.module.kind-blocks > header')`, 100);
+  await ev(`document.querySelector('.module.kind-blocks > header').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`); await sleep(1700);
+  await click(`document.querySelector('.scene-bar .icon-btn:nth-child(2)')`, { pause: 1500 });
+  await click(`document.querySelector('.scene-bar .icon-btn:nth-child(2)')`, { pause: 1500 });
+  await click(`document.querySelector('.canvas-zoom button:last-child')`, { pause: 900 });
+  await click(`document.querySelector('.workspace-head > .btn')`, { pause: 1200 });
+  await ev(`window.dispatchEvent(new Event('resize'))`);
+});
+await nav("Dashboard");
+
 await clip("chat", async () => {
-  await click(byText(".side-modes button", "Chat"), { pause: 1200 });
+  await click(byText(".side-modes button", "Chat").replace("innerText", "textContent"), { pause: 1200 });
   await click(byText(".agent-pick", "Codex"), { pause: 700 });
   await click(byText(".agent-pick", "Claude"), { pause: 700 });
   await click(byText(".sidebar button", "Retry failed check-ins"), { pause: 1800 });
