@@ -25,6 +25,7 @@ Le projet est côté Windows (`E:\ProjectDev\Hubkeep`). Depuis WSL, tout se lanc
 
 ## Pièges
 
+- Lancer l'instance de test par un `.ps1` depuis WSL avec `(timeout 60 powershell.exe … -File start.ps1 >/dev/null 2>&1 &)` et lui faire écrire le PID dans un fichier : au premier plan, la commande reste accrochée tant que l'app tourne.
 - zsh ne découpe pas une variable non quotée : `J='-H Content-Type:...'; curl $J` envoie un seul argument et le serveur répond 415. Écrire les en-têtes en clair (fonction `p` ci-dessus).
 - Hooks : l'app les installe seule au démarrage (réglage `hooks_enabled`, vrai par défaut) et les retire quand on décoche. `integration::sync_hooks` ne fait **rien** quand `HUBKEEP_DATA_DIR` est défini : une instance de test ne touche jamais le vrai `~/.claude/settings.json`. Ne pas lancer une instance de test sans `HUBKEEP_DATA_DIR`. La fusion est couverte par `integration::tests`.
 - Port de l'instance de test : 47899 et 47913 sont **aussi** dans la plage bloquée (erreur 10048, cf. plus bas). Prendre **51234** (vérifié libre le 2026-12-15) ou tester le port avec `TcpListener` avant.
