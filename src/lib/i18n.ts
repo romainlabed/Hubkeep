@@ -318,6 +318,8 @@ const D = {
   quitNow: ["Stop and quit", "Arrêter et quitter"],
   cNew: ["New conversation", "Nouvelle conversation"],
   cNewIn: ["New conversation in {p}", "Nouvelle conversation dans {p}"],
+  newChat: ["New chat", "Nouveau chat"],
+  openInChat: ["Open in Chat", "Ouvrir dans le Chat"],
   cSearch: ["Search", "Rechercher"],
   cNoProject: ["No project", "Sans projet"],
   cNone: ["No conversation yet.", "Aucune conversation pour le moment."],

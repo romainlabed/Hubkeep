@@ -1,6 +1,8 @@
 import { listen } from "@tauri-apps/api/event";
+import { Zap } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CaptureModal } from "./components/Capture";
+import { QuickChat } from "./components/QuickChat";
 import { Sidebar, TitleBar, type Page } from "./components/Shell";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { api, type Settings, type Upload } from "./lib/api";
@@ -40,6 +42,7 @@ export default function App() {
   const [page, setPage] = useState<Page>(() => (localStorage.getItem("hubkeep.mode") === "chat" ? lastChat(localStorage.getItem(CHAT_KEY)) : { name: "dashboard" }));
   const [settingsTab, setSettingsTab] = useState<string | null>(null); // the settings open over the page
   const [quitting, setQuitting] = useState(0); // agents at work while the user wants to quit
+  const [quickChat, setQuickChat] = useState(false);
   const hub = useRef<Page>({ name: "dashboard" });
   const [capture, setCapture] = useState<{ id: number; files: Upload[] } | null>(null);
   const systemDark = useSystemDark();
@@ -51,6 +54,7 @@ export default function App() {
     else hub.current = p;
     localStorage.setItem("hubkeep.mode", p.name === "chat" ? "chat" : "hub");
     setSettingsTab(null);
+    setQuickChat(false);
     setPage(p);
   }, []);
   nav.go = go;
@@ -99,15 +103,17 @@ export default function App() {
   // capture goes to the project the most recent agent works on
   const defaultProject = dash.data?.sessions[0]?.project_id ?? null;
 
+  const openCapture = () => setCapture({ id: Date.now(), files: [] });
+
   const canvas = page.name === "project" && isCanvas(page.tab);
 
   return (
     <LangContext.Provider value={settings.language}>
     <ChatBarContext.Provider value={settings.chat_bar}>
-      <div className="app">
-        <TitleBar dash={dash.data} bar={settings.top_bar} theme={theme} onTheme={toggleTheme} go={go} />
+      <div className={`app ${settings.capture_floating ? "has-fab" : ""}`}>
+        <TitleBar dash={dash.data} bar={settings.top_bar} theme={theme} onTheme={toggleTheme} go={go} onCapture={settings.capture_in_bar ? openCapture : undefined} />
         <div className="body">
-          <Sidebar page={page} mini={canvas} go={go} onMode={(chat) => go(chat ? lastChat(localStorage.getItem(CHAT_KEY)) : hub.current)} dash={dash.data} onCapture={() => setCapture({ id: Date.now(), files: [] })} />
+          <Sidebar page={page} mini={canvas} go={go} onMode={(chat) => go(chat ? lastChat(localStorage.getItem(CHAT_KEY)) : hub.current)} dash={dash.data} onNewChat={() => setQuickChat(true)} />
           <main className={`main ${page.name === "chat" ? "chat-main" : canvas ? "canvas-main" : ""}`}>
             <UpdateBanner enabled={settings.auto_update} />
             {page.name === "dashboard" && <Dashboard bar={settings.dashboard_linked ? settings.top_bar : settings.dashboard_bar} go={go} />}
@@ -121,6 +127,8 @@ export default function App() {
             {page.name === "chat" && <ChatPage page={page} go={go} settings={settings} />}
           </main>
         </div>
+        {settings.capture_floating && <button className="capture-fab" onClick={openCapture} title={tr("capture")} aria-label={tr("capture")}><Zap size={20} /></button>}
+        {quickChat && <QuickChat projectId={page.name === "project" ? page.projectId : undefined} settings={settings} go={go} onClose={() => setQuickChat(false)} />}
         <Toaster />
         <Asker />
         {settingsTab && (

@@ -577,8 +577,7 @@ const LAST_KEY = "hubkeep.chatLast"; // agent, project and models chosen last ti
 type Last = { agent?: AgentId; project?: number | null; models?: Partial<Record<AgentId, { model: string; effort: string }>> };
 
 /** `embedded`: in a module of the page's project, whose id keeps its draft apart. */
-export function NewConversation({ page, go, agents, settings, embedded }: { page: Page; go: (p: Page) => void; agents: Partial<Record<AgentId, AgentInfo>>; settings: Settings; embedded?: number }) {
-  const draftKey = embedded ? `new:${embedded}` : "new";
+export function NewConversation({ page, go, agents, settings, embedded, draftKey = embedded ? `new:${embedded}` : "new" }: { page: Page; go: (p: Page) => void; agents: Partial<Record<AgentId, AgentInfo>>; settings: Settings; embedded?: number; draftKey?: string }) {
   const t = useT();
   const bar = useContext(ChatBarContext);
   const [last] = useState<Last>(() => JSON.parse(localStorage.getItem(LAST_KEY) ?? "{}"));
