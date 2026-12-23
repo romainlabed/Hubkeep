@@ -132,6 +132,7 @@ Architecture : `agents.rs` ne fait que traduire (testable avec des messages enre
 - Agent dans un terminal sur un dossier jetable : la demande de confiance de Claude Code propose « No » par défaut (flèche bas puis Entrée).
 
 Pièges vérifiés :
+- Bilan de l'orchestrateur (`workspace::report`, vérifié le 2026-12-23) : demander à l'orchestrateur (`haiku`) deux `start_agent` avec `sleep 5` et `sleep 60`, instance en `"chat_mode":"bypass"` (sinon l'agent attend une autorisation, et un agent qui attend n'a pas fini). Une seule entrée `data.auto` après le second ; aucune après `stop_orchestrator`, `delete_project` ou `quit_app` puis relance.
 - **ConPTY demande la position du curseur (`ESC[6n`) et attend la réponse** avant de lancer le programme : `pty.rs` répond lui-même, sinon un terminal ouvert sans page affichée reste vide.
 - **Tauri injecte son pont (`__TAURI_INTERNALS__`, `ipc`) dans toutes les iframes**, même sandboxées. L'isolation d'un module HTML tient à la CSP de son document (`default-src 'none'`) et au `frame-src 'none'` d'`index.html` (sinon il ferait sortir des données en changeant d'adresse) : ne retirer ni l'un ni l'autre.
 - Antigravity présente un outil MCP comme une commande (`call_mcp_tool`, avec `ServerName`/`ToolName`) : `agents.rs` le renomme `mcp__<serveur>__<outil>`.
