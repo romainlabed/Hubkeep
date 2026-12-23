@@ -1,6 +1,7 @@
 import { ArrowLeft, Copy, Frame, LayoutDashboard, LayoutTemplate, MoreHorizontal, Pencil, Plus, Star, Terminal, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Canvas, type CanvasHandle } from "../components/Canvas";
+import { Canvas, type CanvasHandle, type CanvasMenuAt } from "../components/Canvas";
+import { CanvasMenu } from "../components/CanvasMenu";
 import { ask, Popover, toast } from "../components/controls";
 import { MODULE_ICON, ModuleBody, moduleLabel, type Info } from "../components/Modules";
 import { Orchestrator } from "../components/Orchestrator";
@@ -44,12 +45,14 @@ export function WorkspacePage({ project, page, go, settings, tabs }: { project: 
   const [menu, setMenu] = useState<{ what: "add" | "space" | "scene"; at: HTMLElement } | null>(null);
   const [asking, setAsking] = useState<{ what: "create" | "rename" | "template" | "title" | "scene"; m?: CanvasModule; zone?: Rect } | null>(null);
   const [wanted, setWanted] = useState<number | null>(null); // module to bring into view once it is there
+  const [context, setContext] = useState<CanvasMenuAt | null>(null); // the right click menu
   const canvas = useRef<CanvasHandle>(null);
   const space = data?.find((w) => w.id === current) ?? data?.[0];
   const spaceId = space?.id;
 
   const fail = (e: unknown) => void toast(String(e), true);
   const close = useCallback(() => setMenu(null), []);
+  const closeContext = useCallback(() => setContext(null), []);
   const focus = useCallback((id: number) => canvas.current?.focus(id), []);
   const onInfo = useCallback((id: number, i: Info | null) => setInfo(({ [id]: _, ...all }) => (i ? { ...all, [id]: i } : all)), []);
 
@@ -69,11 +72,12 @@ export function WorkspacePage({ project, page, go, settings, tabs }: { project: 
     }
   }, [wanted, space, focus]);
 
-  const add = async (kind: ModuleKind, config: ModuleConfig = {}) => {
+  /** With `at` (a right click), the module goes there and the view stays put. */
+  const add = async (kind: ModuleKind, config: ModuleConfig = {}, at?: { x: number; y: number }) => {
     if (!spaceId || !canvas.current) return;
-    const { x, y } = canvas.current.middle();
+    const { x, y } = at ?? canvas.current.middle();
     const id = await api.addModule(spaceId, { kind, config, near: [x, y] }).catch(fail);
-    if (id) setWanted(id);
+    if (id && !at) setWanted(id);
     reload();
   };
   const update = (id: number, config: ModuleConfig) => void api.updateModule(id, { config }).then(reload, fail);
@@ -82,6 +86,8 @@ export function WorkspacePage({ project, page, go, settings, tabs }: { project: 
     await Promise.all(list.map((m) => api.deleteModule(m.id))).catch(fail);
     reload();
   };
+  const duplicate = ({ kind, title, w, h, config }: CanvasModule, at: { x: number; y: number }) =>
+    spaceId && void api.addModule(spaceId, { kind, title, w, h, config, near: [at.x, at.y] }).then(reload, fail);
   /** Add a scene, and what it comes with sized to fit in it. */
   const addScene = async ([frame, ...rest]: NewModule[], zone: Rect) => {
     if (!spaceId) return;
@@ -144,6 +150,7 @@ export function WorkspacePage({ project, page, go, settings, tabs }: { project: 
         <Canvas key={space.id} ref={canvas} viewKey={`hubkeep.view.${space.id}`} modules={space.modules}
           onRect={(id, r) => api.updateModule(id, r).catch((e) => { fail(e); throw e; })}
           onFront={(id) => void api.updateModule(id, { front: true }).catch(fail)}
+          onMenu={setContext}
           header={(m) => {
             const i = m.kind === "chat" && m.config.conversation_id ? info[m.id] : undefined;
             const label = m.title || i?.title || moduleLabel(m, t);
@@ -178,6 +185,13 @@ export function WorkspacePage({ project, page, go, settings, tabs }: { project: 
         </Canvas>
       )}
 
+      {context && space && (
+        <CanvasMenu key={`${context.x},${context.y}`} at={context} modules={space.modules} kinds={ADD} canvas={canvas} onClose={closeContext}
+          add={(kind, config) => add(kind, config, context.world)} duplicate={(m) => duplicate(m, context.world)}
+          rename={(m) => setAsking({ what: "title", m })} remove={remove} frame={() => frameSelection()}
+          dashboard={() => drawScene(dashboard(t))} blank={() => drawScene()}
+          renameSpace={() => setAsking({ what: "rename" })} saveTemplate={() => setAsking({ what: "template" })} newSpace={() => setAsking({ what: "create" })} />
+      )}
       {menu?.what === "add" && (
         <Popover anchor={menu.at} onClose={close} width={250}>
           {ADD.map((k) => <button key={k} className="menu-item" onClick={() => { close(); add(k); }}>{MODULE_ICON[k]} {t(`w_${k}` as Key)}</button>)}

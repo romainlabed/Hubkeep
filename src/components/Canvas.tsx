@@ -4,7 +4,9 @@ import type { CanvasModule } from "../lib/api";
 import { around, fit, GAP, GRID, inside, MIN_SIZE, snap, stretch, touches, zoomAt, type Guide, type Rect, type Side, type View } from "../lib/canvas";
 import { useT } from "../lib/i18n";
 
-export type CanvasHandle = { focus: (id: number) => void; fitAll: () => void; middle: () => { x: number; y: number }; selection: () => Rect | null; draw: (size: { w: number; h: number }) => Promise<Rect | null> };
+export type CanvasHandle = { focus: (id: number) => void; fitAll: () => void; middle: () => { x: number; y: number }; selection: () => Rect | null; draw: (size: { w: number; h: number }) => Promise<Rect | null>; zoomReset: () => void; tool: (arrow: boolean) => void; arrow: () => boolean };
+/** A right click: where in the window and on the canvas, the module or scene aimed at, and the selection. */
+export type CanvasMenuAt = { x: number; y: number; world: { x: number; y: number }; module?: number; selected: number[] };
 
 const TOOL = "hubkeep.canvas.tool";
 const BAR = 172; // pixels under the modules left to the orchestrator's bar
@@ -18,12 +20,13 @@ const Edges = ({ onDown }: { onDown: (e: React.PointerEvent, side: Side) => void
 /** Infinite canvas: drag its background to move (or, with the arrow, to select), wheel to move, Ctrl + wheel to zoom. Modules are dragged by their header
  *  and sized from their edges; arrows do the same from the keyboard (with Shift: size). Several can be selected to go together.
  *  A scene is a frame behind the modules: it takes along those it holds. */
-export function Canvas({ ref, viewKey, modules, onRect, onFront, header, body, empty, picked, scenes, children }: {
+export function Canvas({ ref, viewKey, modules, onRect, onFront, onMenu, header, body, empty, picked, scenes, children }: {
   ref?: Ref<CanvasHandle>;
   viewKey: string; // where the view is remembered
   modules: CanvasModule[];
   onRect: (id: number, r: Rect) => Promise<void>;
   onFront: (id: number) => void;
+  onMenu: (at: CanvasMenuAt) => void;
   header: (m: CanvasModule) => { className?: string; label: string; content: ReactNode };
   body: (m: CanvasModule, zoomed: boolean) => ReactNode;
   empty: ReactNode;
@@ -72,6 +75,7 @@ export function Canvas({ ref, viewKey, modules, onRect, onFront, header, body, e
       return around(chosen.map((m) => moved[m.id] ?? rectOf(m)), GAP);
     },
     draw: (size) => new Promise((done) => { now.current.drawing?.done(null); clear(); setDrawing({ ...size, done }); }),
+    zoomReset: () => zoom(0), tool, arrow: () => localStorage.getItem(TOOL) === "arrow",
   }), [focus, fitAll, clear]);
   useEffect(() => {
     const k = (e: KeyboardEvent) => { if (e.key === "Escape" && !document.querySelector(".modal-backdrop")) { clear(); now.current.drawing?.done(null); setDrawing(null); } };
@@ -225,6 +229,20 @@ export function Canvas({ ref, viewKey, modules, onRect, onFront, header, body, e
   };
   const zoom = (by: number) => { const v = now.current.view!; go(zoomAt(v, by ? v.k * by : 1, size().w / 2, (size().h - BAR) / 2)); };
 
+  /** The app's menu instead of the browser's, except where the latter serves to copy and paste. */
+  const menu = (e: React.MouseEvent) => {
+    const target = e.target as Element;
+    if (!root.current!.contains(target)) return; // from a portal: React lets it bubble here
+    if (target.closest("input, textarea, [contenteditable], a, img, .terminal, .orchestrator")) return;
+    const sel = getSelection();
+    if (sel && !sel.isCollapsed && [...sel.getRangeAt(0).getClientRects()].some((r) => e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom)) return;
+    e.preventDefault();
+    if (drawing) { drawing.done(null); setDrawing(null); return; }
+    if (target.closest(".scene-bar, .canvas-zoom, .picked-bar")) return;
+    const v = now.current.view!, r = root.current!.getBoundingClientRect(), id = target.closest<HTMLElement>("[data-module]")?.dataset.module;
+    onMenu({ x: e.clientX, y: e.clientY, world: { x: (e.clientX - r.left - v.x) / v.k, y: (e.clientY - r.top - v.y) / v.k }, module: id ? Number(id) : undefined, selected: chosen.map((m) => m.id) });
+  };
+
   const v = view ?? { x: 0, y: 0, k: 1 };
   const box = chosen.length > 1 ? around(chosen.map(rect)) : null;
   const bar = chosen.length ? around(chosen.map(rect)) : zone;
@@ -235,12 +253,12 @@ export function Canvas({ ref, viewKey, modules, onRect, onFront, header, body, e
   return (
     <div ref={root} className={`canvas ${arrow ? "arrow" : ""}`} style={{ backgroundPosition: `${v.x}px ${v.y}px`, backgroundSize: `${GRID * 3 * v.k}px ${GRID * 3 * v.k}px` }}
       onPointerDown={(e) => { if (e.button === 0 && e.target === e.currentTarget) { (document.activeElement as HTMLElement | null)?.blur(); if (e.shiftKey || arrow) select(e); else { clear(); pan(e); } } }}
-      onPointerDownCapture={(e) => { if (e.button === 1) { e.preventDefault(); e.stopPropagation(); pan(e); } }}>
+      onPointerDownCapture={(e) => { if (e.button === 1) { e.preventDefault(); e.stopPropagation(); pan(e); } }} onContextMenu={menu}>
       <div className={`canvas-world ${smooth ? "smooth" : ""}`} style={{ transform: `translate(${v.x}px, ${v.y}px) scale(${v.k})`, visibility: view ? undefined : "hidden" }}>
         {frames.map((m) => {
           const r = rect(m), h = header(m);
           return (
-            <section key={m.id} className="scene" aria-label={h.label} style={{ left: r.x, top: r.y, width: r.w, height: r.h, "--px": `${1 / v.k}px` } as React.CSSProperties}>
+            <section key={m.id} data-module={m.id} className="scene" aria-label={h.label} style={{ left: r.x, top: r.y, width: r.w, height: r.h, "--px": `${1 / v.k}px` } as React.CSSProperties}>
               {/* the name is written in the line of the frame, the same size at any zoom: it takes no room in the scene */}
               <fieldset>
                 <legend tabIndex={0} title={t("wHeadHint")} onPointerDown={(e) => !(e.target as Element).closest("button") && drag(e, along(m))} onKeyDown={(e) => keys(e, m)}
@@ -253,7 +271,7 @@ export function Canvas({ ref, viewKey, modules, onRect, onFront, header, body, e
         {modules.filter((m) => m.kind !== "scene").map((m) => {
           const r = rect(m), h = header(m);
           return (
-            <section key={m.id} className={`module kind-${m.kind} ${h.className ?? ""} ${marked.has(m.id) ? "marked" : ""}`} aria-label={h.label} style={{ left: r.x, top: r.y, width: r.w, height: r.h, zIndex: m.z }}
+            <section key={m.id} data-module={m.id} className={`module kind-${m.kind} ${h.className ?? ""} ${marked.has(m.id) ? "marked" : ""}`} aria-label={h.label} style={{ left: r.x, top: r.y, width: r.w, height: r.h, zIndex: m.z }}
               onPointerDownCapture={() => { if (modules.some((o) => o.kind !== "scene" && o.z > m.z)) onFront(m.id); }}>
               <header tabIndex={0} title={t("wHeadHint")} onPointerDown={(e) => {
                 if ((e.target as Element).closest("button, input") || !e.currentTarget.contains(e.target as Node)) return;
