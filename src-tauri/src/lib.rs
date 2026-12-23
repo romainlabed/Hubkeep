@@ -336,6 +336,7 @@ pub fn run() {
             commands::view_conversations,
             commands::adopt_session,
             commands::agents_info,
+            commands::agent_commands,
             commands::refresh_agents,
             commands::item_prompt,
             commands::quit_app,

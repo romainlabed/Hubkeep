@@ -46,7 +46,7 @@ pub struct Settings {
     pub resume_command: String,
     pub launch_command: String,
     pub stale_minutes: u32,
-    pub chat_mode: String, // what an agent may do in a new conversation: ask | edits | auto
+    pub chat_mode: String, // what an agent may do in a new conversation: ask | edits | auto | bypass
     pub chat_in_app: bool, // tickets and ended sessions open in the app rather than in Windows Terminal
     pub orchestrator_max_agents: u32, // at work at once for the orchestrator of a workspace
     // Assistant

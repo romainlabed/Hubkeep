@@ -578,6 +578,11 @@ pub fn agents_info(state: State<Shared>) -> R<Vec<Value>> {
 }
 
 #[tauri::command]
+pub fn agent_commands(state: State<Shared>, cwd: String) -> Value {
+    convo::commands(&state.db.lock().unwrap(), &cwd)
+}
+
+#[tauri::command]
 pub async fn refresh_agents(state: State<'_, Shared>) -> R<()> {
     convo::refresh(state.inner().clone()).await.map_err(e)
 }
