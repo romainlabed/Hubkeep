@@ -656,6 +656,12 @@ pub fn delete_module(state: State<Shared>, id: i64) -> R<()> {
 }
 
 #[tauri::command]
+pub async fn send_answers(state: State<'_, Shared>, module: i64, answers: std::collections::HashMap<String, workspace::Reply>) -> R<()> {
+    let s = state.inner().clone();
+    tokio::task::spawn_blocking(move || workspace::send_answers(&s, module, answers)).await.map_err(e)?.map_err(e)
+}
+
+#[tauri::command]
 pub fn query_data(state: State<Shared>, project: i64, query: Value) -> R<Vec<Value>> {
     workspace::query(&state.db.lock().unwrap(), project, &query).map_err(e)
 }

@@ -19,7 +19,7 @@ const shown = (el: HTMLElement | null) => el?.scrollIntoView({ block: "nearest",
 const lastKey = (project: number) => `hubkeep.workspace.${project}`;
 const ADD: ModuleKind[] = ["chat", "agents", "backlog", "chart", "info", "note"];
 /** What cannot be put back by adding the module again. */
-const precious = (m: CanvasModule) => (m.kind === "note" ? !!m.config.text : ["terminal", "blocks", "html"].includes(m.kind));
+const precious = (m: CanvasModule) => (m.kind === "note" ? !!m.config.text : ["terminal", "blocks", "html", "questions"].includes(m.kind));
 
 type NewModule = Parameters<typeof api.addModule>[1];
 /** The ready-made scene: what there is to do, who works on it, what happened. Places are from the corner of its frame. */

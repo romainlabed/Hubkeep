@@ -1,5 +1,5 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { BarChart3, Bot, Code2, FileText, Frame, GitPullRequest, LayoutGrid, ListTodo, MessagesSquare, StickyNote, Terminal } from "lucide-react";
+import { BarChart3, Bot, Code2, FileText, Frame, GitPullRequest, LayoutGrid, ListTodo, MessageCircleQuestion, MessagesSquare, StickyNote, Terminal } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import { AGENTS } from "../lib/agents";
 import { api, type AgentId, type AgentInfo, type CanvasModule, type Item, type ModuleConfig, type ModuleKind, type Project, type Settings } from "../lib/api";
@@ -13,6 +13,7 @@ import { Board, STATUS_ICON } from "./Backlog";
 import { BlocksModule, HtmlModule } from "./Blocks";
 import { Donut, RankBars, TimeChart } from "./charts";
 import { Select } from "./controls";
+import { QuestionsModule } from "./Questions";
 import { RichMarkdown } from "./Readme";
 import { SessionCard } from "./Sessions";
 import type { Page } from "./Shell";
@@ -24,6 +25,7 @@ const TerminalView = lazy(() => import("./TerminalView"));
 export const MODULE_ICON: Record<ModuleKind, ReactElement> = {
   chat: <MessagesSquare size={15} />, terminal: <Terminal size={15} />, agents: <Bot size={15} />, backlog: <ListTodo size={15} />, chart: <BarChart3 size={15} />,
   info: <FileText size={15} />, note: <StickyNote size={15} />, blocks: <LayoutGrid size={15} />, html: <Code2 size={15} />, scene: <Frame size={15} />,
+  questions: <MessageCircleQuestion size={15} />,
 };
 
 export function moduleLabel(m: CanvasModule, t: (k: Key) => string): string {
@@ -52,6 +54,7 @@ export function ModuleBody(p: Props) {
     case "note": return <NoteModule text={c.text ?? ""} project={project.id} set={set} />;
     case "blocks": return <BlocksModule project={project.id} blocks={c.blocks ?? []} height={m.h} />;
     case "html": return <HtmlModule project={project.id} title={m.title || "HTML"} html={c.html ?? ""} queries={c.queries ?? {}} />;
+    case "questions": return <QuestionsModule key={JSON.stringify(c.questions)} m={m} project={project.id} />;
     case "scene": return null; // a frame, drawn by the canvas
   }
 }

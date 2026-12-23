@@ -8,7 +8,7 @@ import type { Page } from "../components/Shell";
 import { McpPicker, type McpChoice } from "../components/Servers";
 import { useSlashTools } from "../components/slashTools";
 import { Empty, ErrorLine, ProjectLogo, Spinner } from "../components/ui";
-import { api, HUB_SERVER, toUploads, type AgentCommand, type AgentId, type AgentInfo, type Ask, type ChatBar, type ChatBarItem, type ChatMode, type Conversation, type ConversationData, type Entry, type Settings, type Upload } from "../lib/api";
+import { api, HUB_SERVER, toUploads, type AgentCommand, type AgentId, type AgentInfo, type Ask, type ChatBar, type ChatBarItem, type ChatMode, type Conversation, type ConversationData, type Entry, type Question, type Settings, type Upload } from "../lib/api";
 import { AGENT_IDS, AgentLogo, AgentMark, AGENTS, bubbles, defaultsOf, LimitPill, problemKind, refreshAgents, useAgents, UsePill, useWhole } from "../lib/agents";
 import { compact, precise, usd } from "../lib/format";
 import { useAction, useLive } from "../lib/hooks";
@@ -281,6 +281,14 @@ export function Problem({ agent, error }: { agent: AgentId; error: string }) {
   );
 }
 
+export function AskOptions({ options, picked, disabled, onPick }: { options: Question["options"]; picked: string[]; disabled: boolean; onPick: (label: string) => void }) {
+  return options?.map((o) => (
+    <button key={o.label} className={`ask-option ${picked.includes(o.label) ? "on" : ""}`} aria-pressed={picked.includes(o.label)} disabled={disabled} onClick={() => onPick(o.label)}>
+      <b>{o.label}</b>{o.description && <span>{o.description}</span>}
+    </button>
+  ));
+}
+
 function AskCard({ ask, c }: { ask: Ask; c: Conversation }) {
   const t = useT();
   const a = AGENTS[c.agent].name;
@@ -307,11 +315,7 @@ function AskCard({ ask, c }: { ask: Ask; c: Conversation }) {
         return (
           <fieldset key={q.question} className="ask-question">
             <legend>{q.question}</legend>
-            {q.options?.map((o) => (
-              <button key={o.label} className={`ask-option ${now.includes(o.label) ? "on" : ""}`} aria-pressed={now.includes(o.label)} disabled={busy} onClick={() => pick(o.label)}>
-                <b>{o.label}</b>{o.description && <span>{o.description}</span>}
-              </button>
-            ))}
+            <AskOptions options={q.options} picked={now} disabled={busy} onPick={pick} />
             <input value={own} placeholder={t("aOwn")} aria-label={t("aOwn")} onChange={(e) => setPicked({ ...picked, [q.question]: [...(q.multiSelect ? now.filter((x) => labels.includes(x)) : []), ...(e.target.value ? [e.target.value] : [])] })}
               onKeyDown={(e) => e.key === "Enter" && complete && reply(true, { answers: picked })} />
           </fieldset>
