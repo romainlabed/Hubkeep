@@ -185,6 +185,9 @@ pub fn import_projects(state: &AppState) -> anyhow::Result<usize> {
     let conn = state.db.lock().unwrap();
     let mut added = 0;
     for (path, name) in found {
+        if db::is_removed(&conn, &path) {
+            continue;
+        }
         let before: i64 = conn.query_row("SELECT count(*) FROM projects", [], |r| r.get(0))?;
         db::ensure_project(&conn, &path, &name)?;
         let after: i64 = conn.query_row("SELECT count(*) FROM projects", [], |r| r.get(0))?;
